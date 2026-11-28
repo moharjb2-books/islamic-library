@@ -96,7 +96,7 @@ for STAGED_ONE in _staged_files:
     next_id = max(r[0] for r in rows) + 1
     for it in st['items']:
         mid = it['message_id']
-        rows.append((next_id, it['title'], it.get('file_name') or it['title'], it.get('author') or '',
+        rows.append((next_id, it['title'], (it['title'] + '.' + (it.get('ext') or '')) if ch in ARCHIVE_BOOK_CHANNELS else (it.get('file_name') or it['title']), it.get('author') or '',
                      (it.get('ext') or '').lower(), it.get('size_bytes') or 0, ch, mid,
                      f'https://t.me/{ch}/{mid}', '', 'copy' if bot_member else 'link', added_at))
         next_id += 1
