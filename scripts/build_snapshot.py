@@ -65,14 +65,18 @@ import glob as _glob
 # rebuild unless its channel already has rows (so D1 ingest later is not doubled
 # and a rebuild from D1 never drops them).
 _staged_files = [s for s in STAGED.split(',') if s and _os.path.exists(s)] + sorted(_glob.glob(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'staged', '*.f.json')))
-_have_ch = set(r[6] for r in rows)
+import collections as _co
+_have_n = _co.Counter(r[6] for r in rows)
+_have_ch = set()
 for STAGED_ONE in _staged_files:
     st = json.load(open(STAGED_ONE))
     ch = st['channel']
-    if ch in _have_ch:
-        print('staged skipped (channel already present):', ch)
+    if _have_n.get(ch, 0) >= len(st['items']):
+        print('staged skipped (channel already complete):', ch)
         continue
-    _have_ch.add(ch)
+    if _have_n.get(ch, 0):
+        # partial D1 copy: drop it, the staged export is the complete source
+        rows = [r for r in rows if r[6] != ch]
     bot_member = st.get('bot_member')
     next_id = max(r[0] for r in rows) + 1
     for it in st['items']:
