@@ -78,15 +78,17 @@ _have_ch = set()
 for STAGED_ONE in _staged_files:
     st = json.load(open(STAGED_ONE))
     ch = st['channel']
+    if any((it.get('ext') or '').lower() in ('zip', 'rar') for it in st['items'][:50]) and sum(1 for it in st['items'] if (it.get('ext') or '').lower() in ('zip', 'rar')) > 0.8 * len(st['items']):
+        ARCHIVE_BOOK_CHANNELS.add(ch)
     if _have_n.get(ch, 0) >= len(st['items']):
+        _aa = int(st.get('added_at') or _os.path.getmtime(STAGED_ONE))
+        rows = [(r[:11] + (_aa,)) if (r[6] == ch and not r[11]) else r for r in rows]
         print('staged skipped (channel already complete):', ch)
         continue
     if _have_n.get(ch, 0):
         # partial D1 copy: drop it, the staged export is the complete source
         rows = [r for r in rows if r[6] != ch]
     bot_member = st.get('bot_member')
-    if any((it.get('ext') or '').lower() in ('zip', 'rar') for it in st['items'][:50]) and sum(1 for it in st['items'] if (it.get('ext') or '').lower() in ('zip', 'rar')) > 0.8 * len(st['items']):
-        ARCHIVE_BOOK_CHANNELS.add(ch)
     added_at = int(st.get('added_at') or _os.path.getmtime(STAGED_ONE))
     next_id = max(r[0] for r in rows) + 1
     for it in st['items']:
