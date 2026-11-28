@@ -60,9 +60,19 @@ channels = db.execute('SELECT COUNT(*) FROM channels WHERE active = 1').fetchone
 # can proceed later at its own pace for admin/consistency).
 import os as _os
 STAGED = _os.environ.get('STAGED_ITEMS', '')
-for STAGED_ONE in [s for s in STAGED.split(',') if s and _os.path.exists(s)]:
+import glob as _glob
+# Persistent owner exports: every scripts/staged/*.f.json is merged on every
+# rebuild unless its channel already has rows (so D1 ingest later is not doubled
+# and a rebuild from D1 never drops them).
+_staged_files = [s for s in STAGED.split(',') if s and _os.path.exists(s)] + sorted(_glob.glob(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'staged', '*.f.json')))
+_have_ch = set(r[6] for r in rows)
+for STAGED_ONE in _staged_files:
     st = json.load(open(STAGED_ONE))
     ch = st['channel']
+    if ch in _have_ch:
+        print('staged skipped (channel already present):', ch)
+        continue
+    _have_ch.add(ch)
     bot_member = st.get('bot_member')
     next_id = max(r[0] for r in rows) + 1
     for it in st['items']:
