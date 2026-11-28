@@ -602,7 +602,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     }
     if (!Object.keys(shard).length) { perWord.push({ w, tokens: [] }); continue; }
     const tokens = [];
-    let budget = 1200;
+    let budget = 500;
     for (const k of Object.keys(shard)) {
       if (k.length < 2) continue;
       let q = 0;
@@ -618,7 +618,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
       if (q > 0) tokens.push({ t: k, q, n: shard[k].length });
     }
     tokens.sort((a, b) => b.q - a.q || b.n - a.n);
-    perWord.push({ w, tokens: tokens.slice(0, 8) });
+    perWord.push({ w, tokens: tokens.slice(0, 5) });
   }
   // Candidate rows come from the RAREST word's best tokens (bounded), then
   // every candidate is scored against ALL query words, coverage first.
@@ -634,27 +634,27 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     if (!posts) continue;
     // Prefer the forced channel's id block (cr_wrr) over the newest channels,
     // same as snapSearch, then fill from the rest newest-first.
-    let chosen = posts.slice(-300);
+    let chosen = posts.slice(-120);
     try {
       const meta = await snapMeta();
       if (meta && meta.forced_lo != null && meta.forced_hi != null) {
         const inBlock = posts.filter(g => g >= meta.forced_lo && g <= meta.forced_hi);
-        chosen = inBlock.slice(-300);
-        if (chosen.length < 300) {
-          chosen = chosen.concat(posts.filter(g => g < meta.forced_lo || g > meta.forced_hi).slice(-(300 - chosen.length)));
+        chosen = inBlock.slice(-120);
+        if (chosen.length < 120) {
+          chosen = chosen.concat(posts.filter(g => g < meta.forced_lo || g > meta.forced_hi).slice(-(120 - chosen.length)));
         }
       }
     } catch (e) {}
     for (const g of chosen) candIdx.push(g);
-    if (candIdx.length >= 700) break;
+    if (candIdx.length >= 260) break;
   }
   const chunks = {};
   let fetches = 0;
   const scoredRows = [];
-  for (const g of candIdx.slice(0, 700)) {
+  for (const g of candIdx.slice(0, 260)) {
     const ci = Math.floor(g / 500);
     if (!chunks[ci]) {
-      if (fetches >= 16) break;
+      if (fetches >= 9) break;
       try { chunks[ci] = await snapGet('/rows/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
       catch (e) { continue; }
     }
