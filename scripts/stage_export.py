@@ -26,7 +26,7 @@ for m in d['messages']:
     title=re.sub(r'^[A-Za-z]{2,}\d{3,}\s+','',title)
     title=re.sub(r'\s+(PDF|WORD|DOCX?)$','',title,flags=re.I).strip() or title
     title=title[:300]
-    if R.search(title+' '+fn): drop+=1; continue
+    if R.search(title+' '+fn) or re.search(r'هاردسك|Telegram\s*$',title): drop+=1; continue
     items.append({'message_id':m['id'],'title':title,'file_name':fn,'ext':fn.rsplit('.',1)[-1].lower(),'size_bytes':m.get('file_size') or 0})
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),'staged',f'staged_{ch}.f.json')
 json.dump({'channel':ch,'bot_member':False,'items':items},open(out,'w'),ensure_ascii=False)
