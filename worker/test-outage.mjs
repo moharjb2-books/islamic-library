@@ -38,28 +38,17 @@ const snapServer = http.createServer(async (req, res) => {
 });
 await new Promise(r => snapServer.listen(8792, r));
 
-// ---- mock Internet Archive advancedsearch + metadata ----
+// ---- mock Waqfeya search API ----
 const iaServer = http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
   const u = new URL(req.url, 'http://x');
-  if (u.pathname.startsWith('/metadata/')) {
-    const id = decodeURIComponent(u.pathname.slice('/metadata/'.length));
-    if (id === 'tafsir-ibn-kathir-01') return res.end(JSON.stringify({ files: [{ name: 'tafsir_text.pdf', size: '12000000' }] }));
-    if (id === 'dirasa-01') return res.end(JSON.stringify({ files: [{ name: 'dirasa.pdf', size: '5000000' }] }));
-    return res.end(JSON.stringify({ files: [] }));
-  }
-  const q = u.searchParams.get('q') || '';
-  const docs = [];
-  if (q.includes('مقدمة')) docs.push({ identifier: 'tafsir-ibn-kathir-01', title: 'مقدمة ابن خلدون ط العلمية', creator: 'ابن خلدون' });
-  if (q.includes('دراسات')) docs.push({ identifier: 'dirasa-01', title: 'دراسات عن مقدمة ابن خلدون', creator: 'ابن خلدون' });
-  if (q.includes('فقه')) docs.push({ identifier: 'tafsir-ibn-kathir-01', title: 'فقه السنة', creator: 'سيد سابق' });
-  // Noise every query gets: bulk pack, non-Sunni, and an irrelevant hit.
-  docs.push(
-    { identifier: 'bulk-pack-99', title: 'كتب صيغة ورد وورد 6538 كتاب من المكتبة الشاملة', creator: null },
-    { identifier: 'shia-book-98', title: 'بحار الأنوار', creator: 'المجلسي' },
-    { identifier: 'another-book-02', title: 'كتاب آخر بعيد', creator: null },
-  );
-  res.end(JSON.stringify({ response: { numFound: docs.length, docs } }));
+  const q = decodeURIComponent(u.pathname.replace('/book/search/', ''));
+  const data = [];
+  if (q.includes('مقدمة')) data.push({ name: 'مقدمة ابن خلدون ط العلمية', permalink: 'مقدمة-ابن-خلدون-aaa111', category: { name: 'تاريخ' }, author: { name: 'ابن خلدون؛ عبد الرحمن' } });
+  if (q.includes('فقه')) data.push({ name: 'فقه السنة', permalink: 'فقه-السنة-bbb222', category: { name: 'فقه' }, author: { name: 'سيد سابق' } });
+  data.push({ name: 'بحار الأنوار', permalink: 'x-ccc333', category: { name: 'شيعة' }, author: { name: 'المجلسي' } });
+  data.push({ name: 'كتاب آخر بعيد', permalink: 'y-ddd444', category: { name: 'عام' }, author: { name: 'فلان' } });
+  res.end(JSON.stringify({ data, pagination: { total: data.length } }));
 });
 await new Promise(r => iaServer.listen(8793, r));
 
@@ -152,7 +141,7 @@ const env = {
   OWNER_ID: '999999',
   TG_API_BASE: 'http://127.0.0.1:8791',
   SNAPSHOT_BASE: 'http://127.0.0.1:8792',
-  IA_API_BASE: 'http://127.0.0.1:8793',
+  WQ_API_BASE: 'http://127.0.0.1:8793',
   KB_API_BASE: 'http://127.0.0.1:8794',
   AJ_API_BASE: 'http://127.0.0.1:8795',
 };
@@ -636,5 +625,12 @@ for (const [p, b] of [
   check('archive.org: not-found message has no archive.org text or links', Boolean(m) && !/archive\.org/i.test(JSON.stringify(m.body)), JSON.stringify(m && m.body).slice(0, 200));
 }
 
+
+// ---- Waqfeya link-only source ----
+{
+  const { status, j } = await apiGet('/api/search?q=' + encodeURIComponent('مقدمة ابن خلدون'));
+  const wq = (j.external || []).filter(e => e.src === 'wq');
+  check('waqfeya: api external has a waqfeya book-page link with Arabic title, no non-Sunni/irrelevant', status === 200 && wq.length === 1 && wq[0].url.startsWith('https://waqfeya.net/books/') && wq[0].title.includes('مقدمة ابن خلدون') && !JSON.stringify(j.external).includes('بحار'), JSON.stringify(j.external || []).slice(0, 300));
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -749,6 +749,50 @@ async function kbSearch(env, q, limit = 3) {
   } catch (e) { return []; } finally { clearTimeout(t); }
 }
 
+// waqfeya.net (المكتبة الوقفية): link-only. Public search API of its own site,
+// results link to the book page on waqfeya.net. Nothing hosted or stored.
+const wqCache = new Map();
+async function wqSearch(env, q, limit = 3) {
+  const key = (q || '').toLowerCase().trim();
+  if (!key) return [];
+  const hit = wqCache.get(key);
+  if (hit && Date.now() - hit.at < 600000) return hit.items;
+  const base = env.WQ_API_BASE || 'https://waqfeya-backend-r9rw8.ondigitalocean.app';
+  const strip = (x) => String(x || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 2000);
+  try {
+    const u = new URL(base + '/book/search/' + encodeURIComponent(q));
+    u.searchParams.set('page', '1');
+    u.searchParams.set('pageSize', '12');
+    const r = await fetch(u.toString(), { signal: ctrl.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBbot)' } });
+    const j = await r.json();
+    const seen = new Set();
+    const items = ((j && j.data) || [])
+      .filter(b => b && b.permalink && b.name)
+      .map(b => {
+        const author = strip(b.author && b.author.name).split(/[؛;]/)[0].trim();
+        const cat = strip(b.category && b.category.name);
+        const rawTitle = cleanTitle(strip(b.name));
+        return { b, rawTitle, author, cat };
+      })
+      .filter(x => sunniOk(x.rawTitle, x.author, x.cat))
+      .map(x => ({ x, rel: relScore(x.rawTitle, x.author, q) }))
+      .filter(y => y.rel > 0)
+      .sort((a2, b2) => b2.rel - a2.rel)
+      .filter(y => { const k = y.x.rawTitle.replace(/[\s\-–—:()«»]+/g, '').slice(0, 22) + '|' + y.x.author.slice(0, 8); if (seen.has(k)) return false; seen.add(k); return true; })
+      .slice(0, limit)
+      .map(y => ({
+        title: y.x.rawTitle.slice(0, 28) + (y.x.author ? ' · ' + y.x.author.slice(0, 14) : ''),
+        url: 'https://waqfeya.net/books/' + y.x.b.permalink,
+        kind: '', sizeMb: 0,
+      }));
+    wqCache.set(key, { at: Date.now(), items });
+    if (wqCache.size > 500) wqCache.clear();
+    return items;
+  } catch (e) { return []; } finally { clearTimeout(t); }
+}
+
 // ---------- Telegram API ----------
 async function tg(env, method, body) {
   const base = env.TG_API_BASE || 'https://api.telegram.org';
@@ -1254,7 +1298,8 @@ function extRows(aj, ext, kbk) {
 }
 function extText(aj, ext, kbk) {
   return (aj.length ? '\n\n📘 من الجامع aljam3.com (تحميل مباشر):' : '')
-    + (kbk.length ? '\n\n📗 من كتاب أونلاين:' : '');
+    + (kbk.length ? '\n\n📗 من كتاب أونلاين:' : '')
+    + (ext.length ? '\n\n📙 من المكتبة الوقفية:' : '');
 }
 
 // ---------- external relevance: only real title matches ----------
@@ -1657,7 +1702,7 @@ async function handleUpdate(env, update, ctx2) {
       const needExt = !audioAsked && (!local.length || !hasMore);
       const [ajAll, iaAll, kbAll] = needExt ? await Promise.all([
         ajSearch(env, searchQ, 3),
-        Promise.resolve([]),
+        wqSearch(env, searchQ, 3),
         kbSearch(env, searchQ, 3),
       ]) : [[], [], []];
       const extCap = local.length ? 2 : 3;
@@ -1823,7 +1868,7 @@ async function handleUpdate(env, update, ctx2) {
       if (!hasMore && !audioAsked3) {
         const [ajAll3, iaAll3, kbAll3] = await Promise.all([
           ajSearch(env, last.q, 3),
-          Promise.resolve([]),
+          wqSearch(env, last.q, 3),
           kbSearch(env, last.q, 3),
         ]);
         extLastRows = extRows((ajAll3 || []).slice(0, 2), (iaAll3 || []).slice(0, 2), (kbAll3 || []).slice(0, 2));
@@ -2078,7 +2123,7 @@ async function handleApi(env, request, path, ctx2) {
     const wantExt = q && !audioOnly && !sr.hasMore;
     const [aj2, ext2, kb2] = wantExt ? await Promise.all([
       ajSearch(env, usedQ, 3).catch(() => []),
-      Promise.resolve([]),
+      wqSearch(env, usedQ, 3).catch(() => []),
       kbSearch(env, usedQ, 3).catch(() => []),
     ]) : [[], [], []];
     const { items, hasMore } = sr;
@@ -2094,7 +2139,7 @@ async function handleApi(env, request, path, ctx2) {
     if (q && !local.length) { try { suggestions = await suggestTitles(env, q, 3); } catch (e) {} }
     const cap = local.length ? 2 : 3;
     const external = (aj2 || []).slice(0, cap).map(a2 => ({ title: a2.title, url: a2.url, src: 'aj', kind: a2.kind || '', sizeMb: a2.sizeMb || 0 }))
-      .concat((ext2 || []).slice(0, cap).map(e2 => ({ title: e2.title, url: e2.url, src: 'ia', kind: e2.kind || '', sizeMb: e2.sizeMb || 0 })))
+      .concat((ext2 || []).slice(0, cap).map(e2 => ({ title: e2.title, url: e2.url, src: 'wq', kind: e2.kind || '', sizeMb: e2.sizeMb || 0 })))
       .concat((kb2 || []).slice(0, cap).map(k2 => ({ title: k2.title, url: k2.pdf || k2.url, src: 'kb', kind: k2.kind || '', sizeMb: k2.pdfSize || 0 })));
     return json({ items: local.map(publicFile), hasMore, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined });
