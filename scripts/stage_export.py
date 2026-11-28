@@ -18,6 +18,11 @@ for m in d['messages']:
     if t: title=t.group(1).strip()
     elif cap and len(cap)<200 and '\n' not in cap: title=cap
     else: title=re.sub(r'\.[A-Za-z0-9]{1,5}$','',fn).replace('_',' ').strip()
+    if re.fullmatch(r'[A-Za-z]*_?\d{3,}',title) or re.fullmatch(r'[A-Za-z]+\d+',title):
+        t2=re.sub(r'\.[A-Za-z0-9]{1,5}$','',fn)
+        t2=re.sub(r'^(?:\d+_)*[A-Za-z]+\d+_','',t2)
+        t2=re.sub(r'_?PDF$','',t2,flags=re.I).replace('_',' ').strip()
+        if len(t2)>=3: title=t2
     title=title[:300]
     if R.search(title+' '+fn): drop+=1; continue
     items.append({'message_id':m['id'],'title':title,'file_name':fn,'ext':fn.rsplit('.',1)[-1].lower(),'size_bytes':m.get('file_size') or 0})
