@@ -355,10 +355,10 @@ async function shardKey(t) {
   return t.slice(0, n);
 }
 async function snapShard(key) {
-  try { return await snapGet('/idx/' + encodeURIComponent(key) + '.json'); }
-  catch (e) {
-    if (e && e.status === 404 && key.length > 2) return await snapGet('/idx/' + encodeURIComponent(key.slice(0, 2)) + '.json');
-    throw e;
+  // 404 on a deeper key: walk back to the shorter parent shard (holds tokens that end there).
+  for (let n = key.length; n >= 2; n--) {
+    try { return await snapGet('/idx/' + encodeURIComponent(key.slice(0, n)) + '.json'); }
+    catch (e) { if (!(e && e.status === 404) || n === 2) throw e; }
   }
 }
 async function snapPostings(word) {
