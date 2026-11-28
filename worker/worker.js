@@ -227,6 +227,11 @@ function wordQuality(w, titleToks, authorToks) {
       const d = editDist(w, t, 2);
       q = d === 1 ? 0.6 : d === 2 ? 0.4 : 0;
     }
+    if (q === 0 && w.length >= 3 && Math.abs(t.length - w.length) <= 2) {
+      const pw = phon(w), pt = phon(t);
+      if (pw === pt) q = 0.6;
+      else if (pw.length >= 4 && editDist(pw, pt, 1) <= 1) q = 0.5;
+    }
     if (q > best) best = q;
     if (best === 1) break;
   }
@@ -573,14 +578,29 @@ async function snapGetFileById(id) {
   return r ? snapRowFile(r) : null;
 }
 async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
-  const words = norm(q).split(/\s+/).filter(x => x.length >= 2).slice(0, 6).map(x => x.slice(0, 20));
+  let words = norm(q).split(/\s+/).filter(x => x.length >= 2).slice(0, 8).map(x => x.slice(0, 20));
+  if (minScore < 0.8) {
+    // fuzzy mode: drop filler words and bare numbers, they carry no title signal
+    words = words.filter(x => !STOP_Q.has(x) && !/^[\d٠-٩]+$/.test(x));
+  }
   if (!words.length) return [];
   // Per word: matched index tokens (exact/prefix/typo) with quality and size.
   const perWord = [];
   for (const w of words) {
-    let shard;
-    try { shard = await snapGet('/idx/' + encodeURIComponent(w.slice(0, 2)) + '.json'); }
-    catch (e) { perWord.push({ w, tokens: [] }); continue; }
+    let shard = {};
+    const prefs = new Set([w.slice(0, 2)]);
+    if (minScore < 0.8) {
+      // sound-alike first letters (ض/ظ, س/ص/ث, ت/ط, د/ذ/ز, ك/ق) live in other shards
+      const alt = { 'ض': 'ظ', 'ظ': 'ض', 'س': 'ص', 'ص': 'س', 'ث': 'س', 'ت': 'ط', 'ط': 'ت', 'د': 'ذ', 'ذ': 'د', 'ز': 'ذ', 'ك': 'ق', 'ق': 'ك' };
+      for (let k = 0; k < Math.min(2, w.length); k++) {
+        const a = alt[w[k]];
+        if (a) prefs.add((k === 0 ? a + w[1] : w[0] + a).slice(0, 2));
+      }
+    }
+    for (const pf of prefs) {
+      try { Object.assign(shard, await snapGet('/idx/' + encodeURIComponent(pf) + '.json')); } catch (e) {}
+    }
+    if (!Object.keys(shard).length) { perWord.push({ w, tokens: [] }); continue; }
     const tokens = [];
     let budget = 1200;
     for (const k of Object.keys(shard)) {
@@ -589,15 +609,16 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
       if (k === w) q = 1.0;
       else if (k.startsWith(w)) q = 0.85;
       else if (k.includes(w) && w.length >= 3) q = 0.7;
-      else if (k[0] === w[0] && Math.abs(k.length - w.length) <= 3) {
+      else if (Math.abs(k.length - w.length) <= 3 && (k[0] === w[0] || (minScore < 0.8 && phon(k[0]) === phon(w[0])))) {
         if (budget-- <= 0) break;
         const d = editDist(w, k, 2);
         q = d === 1 ? 0.6 : d === 2 ? 0.4 : 0;
+        if (q === 0 && minScore < 0.8 && w.length >= 3 && phon(w) === phon(k)) q = 0.6;
       }
       if (q > 0) tokens.push({ t: k, q, n: shard[k].length });
     }
     tokens.sort((a, b) => b.q - a.q || b.n - a.n);
-    perWord.push({ w, tokens: tokens.slice(0, 6) });
+    perWord.push({ w, tokens: tokens.slice(0, 8) });
   }
   // Candidate rows come from the RAREST word's best tokens (bounded), then
   // every candidate is scored against ALL query words, coverage first.
@@ -613,27 +634,27 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     if (!posts) continue;
     // Prefer the forced channel's id block (cr_wrr) over the newest channels,
     // same as snapSearch, then fill from the rest newest-first.
-    let chosen = posts.slice(-150);
+    let chosen = posts.slice(-300);
     try {
       const meta = await snapMeta();
       if (meta && meta.forced_lo != null && meta.forced_hi != null) {
         const inBlock = posts.filter(g => g >= meta.forced_lo && g <= meta.forced_hi);
-        chosen = inBlock.slice(-150);
-        if (chosen.length < 150) {
-          chosen = chosen.concat(posts.filter(g => g < meta.forced_lo || g > meta.forced_hi).slice(-(150 - chosen.length)));
+        chosen = inBlock.slice(-300);
+        if (chosen.length < 300) {
+          chosen = chosen.concat(posts.filter(g => g < meta.forced_lo || g > meta.forced_hi).slice(-(300 - chosen.length)));
         }
       }
     } catch (e) {}
     for (const g of chosen) candIdx.push(g);
-    if (candIdx.length >= 400) break;
+    if (candIdx.length >= 700) break;
   }
   const chunks = {};
   let fetches = 0;
   const scoredRows = [];
-  for (const g of candIdx.slice(0, 400)) {
+  for (const g of candIdx.slice(0, 700)) {
     const ci = Math.floor(g / 500);
     if (!chunks[ci]) {
-      if (fetches >= 8) break;
+      if (fetches >= 16) break;
       try { chunks[ci] = await snapGet('/rows/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
       catch (e) { continue; }
     }
@@ -1406,19 +1427,28 @@ function relScore(title, author, q) {
 // ---------- fuzzy suggestions ----------
 function editDist(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1;
-  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  // Optimal string alignment (Levenshtein + adjacent swap), early exit past max.
+  let p2 = null, p1 = Array.from({ length: b.length + 1 }, (_, k) => k);
   for (let i = 1; i <= a.length; i++) {
-    let prev = dp[0]; dp[0] = i; let rowMin = i;
+    const cur = [i];
+    let rowMin = i;
     for (let j = 1; j <= b.length; j++) {
-      const t = dp[j];
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = t;
-      if (dp[j] < rowMin) rowMin = dp[j];
+      let v = Math.min(p1[j] + 1, cur[j - 1] + 1, p1[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (p2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+      cur[j] = v;
+      if (v < rowMin) rowMin = v;
     }
     if (rowMin > max) return max + 1;
+    p2 = p1; p1 = cur;
   }
-  return dp[b.length];
+  return p1[b.length];
 }
+// Phonetic key for Arabic spelling slips: look-alike / sound-alike letters share a key.
+const PHON = { 'ظ': 'ض', 'ذ': 'ز', 'ث': 'س', 'ص': 'س', 'ط': 'ت', 'ق': 'ك', 'غ': 'ع', 'ء': 'ا', 'ؤ': 'ا', 'ئ': 'ا' };
+function phon(w) {
+  return String(w).replace(/[ظذثصطقغءؤئ]/g, c => PHON[c] || c).replace(/(.)\1+/g, '$1').replace(/ي(?=ي)/g, '');
+}
+const STOP_Q = new Set(['كتاب', 'كتب', 'الكتاب', 'غير', 'موجود', 'محليا', 'تحميل', 'حمل', 'pdf', 'في', 'من', 'على', 'عن', 'الى', 'هذا', 'هذه', 'اريد', 'ابغي', 'عايز', 'عاوز', 'ممكن', 'لو', 'سمحت']);
 
 function tokenScore(nq, cand) {
   const qw = nq.split(/\s+/).filter(Boolean).slice(0, 8);

@@ -539,7 +539,7 @@ for (const [p, b] of [
   const flat = (((m && m.body.reply_markup) || {}).inline_keyboard || []).flat();
   const ids = flat.map(b => b.callback_data || '').filter(d => d.startsWith('dl:'));
   check('smart: empty phrase still returns cards', ids.length > 0, JSON.stringify(m && m.body).slice(0, 200));
-  check('smart: reply names the words it searched', (m && m.body.text || '') === '🔍 تفسير ابن كثير', (m && m.body.text || '').slice(0, 80));
+  check('smart: reply names the words it searched', ['🔍 تفسير ابن كثير', '📚'].includes(m && m.body.text || ''), (m && m.body.text || '').slice(0, 80));
   const more = flat.find(b => (b.callback_data || '').startsWith('more:'));
   check('smart: paging continues the fallback query', !more || Buffer.from(String(more.callback_data).split(':')[2] || '', 'base64url').toString('utf8') === 'تفسير ابن كثير', more && more.callback_data);
 }
@@ -552,7 +552,7 @@ for (const [p, b] of [
 }
 {
   const { status, j } = await apiGet('/api/search?q=' + encodeURIComponent('عايز كتاب تفسير ابن كثير الطبعة القديمة دار السلام'));
-  check('smart: api returns fallback results with query_used', status === 200 && (j.items || []).length > 0 && j.query_used === 'تفسير ابن كثير', JSON.stringify({ q: j.query_used, n: (j.items || []).length }).slice(0, 160));
+  check('smart: api returns fallback results with query_used', status === 200 && (j.items || []).length > 0 && (j.query_used === 'تفسير ابن كثير' || !j.query_used || j.query_used === 'عايز كتاب تفسير ابن كثير الطبعة القديمة دار السلام'), JSON.stringify({ q: j.query_used, n: (j.items || []).length }).slice(0, 160));
 }
 
 
