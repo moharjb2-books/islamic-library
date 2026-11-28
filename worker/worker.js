@@ -302,7 +302,13 @@ let SNAP_BASE = 'https://moharjb2-books.github.io/islamic-library/snapshot';
 let snapMetaCache = { at: 0, meta: null };
 
 async function snapGet(path) {
-  const r = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } });
+  let r;
+  try { r = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } }); }
+  catch (e) { r = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } }); }
+  if (!r.ok && r.status !== 404) {
+    // one retry: Pages can hiccup right after a deploy
+    try { const r2 = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } }); if (r2.ok) r = r2; } catch (e) {}
+  }
   if (!r.ok) {
     const err = new Error('snapshot ' + r.status + ' ' + path);
     err.status = r.status;
@@ -1328,11 +1334,14 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
   // after the snapshot was built show up immediately; the next rebuild folds
   // them into the base.
   let base = null;
-  if (Date.now() - snapBaseDown > 60000) {
+  if (Date.now() - snapBaseDown > 5000) {
     try { base = await snapSearch(q, ext, offset, limit, includeAudio); }
     catch (e) { snapBaseDown = Date.now(); }  // snapshot unreachable: serve from D1
   }
-  if (!base) return await searchFilesDB(env, q, ext, offset, limit, includeAudio);
+  if (!base) {
+    try { return await searchFilesDB(env, q, ext, offset, limit, includeAudio); }
+    catch (e) { return { items: [], hasMore: false, degraded: true }; }  // never throw: callers always reply
+  }
   // Live extension: only the "latest additions" list merges rows that landed in
   // D1 after the snapshot was built (deduped, page 0 only). Search results stay
   // purely snapshot-based so paging offsets and counts never shift between
@@ -1818,7 +1827,7 @@ async function handleUpdate(env, update, ctx2) {
       rememberQuery(chatId, text);
       const audioAsked = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(text);
       let searchQ = text;
-      let found = await searchFiles(env, searchQ, 'all', 0, perPage, audioAsked);
+      let found = await searchFiles(env, searchQ, 'all', 0, perPage, audioAsked).catch(() => ({ items: [], hasMore: false }));
       let local = polishLocal(found.items, env.MAIN_CHANNEL);
       // Nothing found: a short query is usually a typo'd title, so it keeps the
       // "هل تقصد" path. A phrase (4+ words) gets the smart retry with the words
@@ -1835,9 +1844,9 @@ async function handleUpdate(env, update, ctx2) {
       // page (no عرض المزيد), or when there are no local results at all.
       const needExt = !audioAsked && (!local.length || !hasMore);
       const [ajAll, iaAll, kbAll] = needExt ? await Promise.all([
-        ajSearch(env, searchQ, 3),
-        wqSearch(env, searchQ, 3),
-        kbSearch(env, searchQ, 3),
+        ajSearch(env, searchQ, 3).catch(() => []),
+        wqSearch(env, searchQ, 3).catch(() => []),
+        kbSearch(env, searchQ, 3).catch(() => []),
       ]) : [[], [], []];
       const extCap = local.length ? 2 : 3;
       const aj = (ajAll || []).slice(0, extCap);
@@ -2700,7 +2709,16 @@ async function handleFetch(request, env, ctx) {
 
     if (path === `/tg/${env.WEBHOOK_SECRET}` && request.method === 'POST') {
       const update = await request.json().catch(() => null);
-      if (update) ctx.waitUntil(handleUpdate(env, update, ctx).catch(e => console.error('handleUpdate failed:', (e && e.stack) || e)));
+      if (update) ctx.waitUntil(handleUpdate(env, update, ctx).catch(async e => {
+        console.error('handleUpdate failed:', (e && e.stack) || e);
+        // never stay silent: a user text message that crashed gets a plain retry notice
+        try {
+          const m = update.message;
+          if (m && m.chat && m.chat.type === 'private' && m.text && !m.text.startsWith('/')) {
+            await tg(env, 'sendMessage', { chat_id: m.chat.id, text: '⚠️ حدث خطأ مؤقت أثناء البحث. أعد إرسال اسم الكتاب بعد لحظات من فضلك.' });
+          }
+        } catch (e2) {}
+      }));
       return json({ ok: true }, 200, false);
     }
 
