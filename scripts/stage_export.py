@@ -18,7 +18,7 @@ for m in d['messages']:
     if t: title=t.group(1).strip()
     elif cap and len(cap)<200 and '\n' not in cap: title=cap
     else: title=re.sub(r'\.[A-Za-z0-9]{1,5}$','',fn).replace('_',' ').strip()
-    if re.fullmatch(r'[A-Za-z]*_?\d{3,}',title) or re.fullmatch(r'[A-Za-z]+\d+',title):
+    if re.match(r'\s*رابط\s*:',title) or re.fullmatch(r'[A-Za-z]*_?\d{3,}',title) or re.fullmatch(r'[A-Za-z]+\d+',title):
         t2=re.sub(r'\.[A-Za-z0-9]{1,5}$','',fn)
         t2=re.sub(r'^(?:\d+_)*[A-Za-z]+\d+_','',t2)
         t2=re.sub(r'_?PDF$','',t2,flags=re.I).replace('_',' ').strip()

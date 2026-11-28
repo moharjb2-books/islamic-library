@@ -144,7 +144,7 @@ for k, lst in byid.items():
     with open(f'{OUT}/byid/b{k}.json', 'w') as f:
         json.dump(lst, f, separators=(',', ':'))
 
-latest = sorted([r for r in compact if visible_row2(r[4], r[1], r[2], r[6])],
+latest = sorted([r for r in compact if (r[4] or '').lower() in BOOK_EXTS and visible_row2(r[4], r[1], r[2], r[6]) and not re.match(r'\s*رابط', r[1] or '')],
                 key=lambda r: (r[11], r[0]), reverse=True)[:300]
 with open(f'{OUT}/latest.json', 'w') as f:
     json.dump({'items': latest}, f, ensure_ascii=False, separators=(',', ':'))
