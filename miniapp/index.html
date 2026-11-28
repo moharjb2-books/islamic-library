@@ -290,7 +290,7 @@ function cardHtml(f) {
     <div class="info">
       <h3>${esc(f.title)}</h3>
       ${f.channel ? `<div class="fname">@${esc(f.channel)}</div>` : ''}
-      <div class="fsize">${esc(f.size)}${f.is_audio ? ' <span class="audiolabel">🎧 صوتي</span>' : ''}</div>
+      ${(f.size || f.is_audio) ? `<div class="fsize">${esc(f.size)}${f.is_audio ? ' <span class="audiolabel">🎧 صوتي</span>' : ''}</div>` : ''}
       ${f.author ? `<div class="author">${esc(f.author)}</div>` : ''}
       <div class="tags">
         <span class="tag ext">${esc((f.ext || 'ملف').toUpperCase())}</span>
