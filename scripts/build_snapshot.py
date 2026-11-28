@@ -110,7 +110,13 @@ os.makedirs(OUT + '/byid', exist_ok=True)
 idx = {}
 byid = {}
 compact = []
+_CODE_RE = re.compile(r'^\s*(?:\d+[_ ])*[A-Za-z]{2,}\s?\d{3,}[\s_]+(?=.*[\u0621-\u064A])')
+def clean_code(t):
+    t = t or ''
+    n = _CODE_RE.sub('', t)
+    return n.replace('_', ' ').strip() if n != t else t
 for g, r in enumerate(rows):
+    r = (r[0], clean_code(r[1]), clean_code(r[2])) + tuple(r[3:])
     rid, title, fname, author, ext, size, ch, mid, link, fid, delivery, created = r
     compact.append([rid, title, fname or '', author or '', (ext or '').lower(), size or 0,
                     ch, mid or 0, link or '', fid or '', delivery or 'link', created or 0])
