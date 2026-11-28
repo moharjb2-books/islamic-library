@@ -202,7 +202,7 @@ check('bot search returns snapshot results with D1 dead', Boolean(resMsg && JSON
   await new Promise(r => setTimeout(r, 400));
   const m3 = tgCalls.find(c => c.method === 'sendMessage' && c.body.reply_markup);
   const mk3 = m3 ? JSON.stringify(m3.body.reply_markup) : '';
-  check('single-page results end with external sites (aljam3 + archive.org + ketabonline)', mk3.length > 60 && !mk3.includes('more:') && mk3.includes('hf.co/dirasa.pdf') && mk3.includes('/download/dirasa-01/dirasa.pdf') && mk3.includes('ketabonline.com/ar/books/2500'), mk3.slice(0, 500));
+  check('single-page results end with external sites (aljam3 + ketabonline, never archive.org)', mk3.length > 60 && !mk3.includes('more:') && mk3.includes('hf.co/dirasa.pdf') && !mk3.includes('/download/dirasa-01/dirasa.pdf') && !mk3.includes('archive.org') && mk3.includes('ketabonline.com/ar/books/2500'), mk3.slice(0, 500));
   check('aljam3 duplicate editions collapse (dirasa.pdf appears once)', mk3.split('hf.co/dirasa.pdf').length === 2, mk3.slice(0, 400));
   check('external titles are tag-stripped on the final page', !mk3.includes('<mark>') && !mk3.includes('<em>') && !mk3.includes('&nbsp;'), mk3.slice(0, 300));
 }
@@ -254,7 +254,7 @@ while (lastJ.hasMore && off2 < 400) {
   off2 += (lastJ.items || []).length;
 }
 check('api/search final page carries external sources', Array.isArray(lastJ.external) && lastJ.external.length > 0 && lastJ.external.some(e2 => e2.src === 'aj'), JSON.stringify(lastJ.external || []).slice(0, 200));
-check('external entries carry card metadata (kind + sizeMb + url)', lastJ.external.every(e2 => e2.url && 'kind' in e2 && 'sizeMb' in e2) && lastJ.external.some(e2 => e2.src === 'ia' && e2.kind === 'PDF'), JSON.stringify(lastJ.external || []).slice(0, 250));
+check('external entries carry card metadata (kind + sizeMb + url)', lastJ.external.every(e2 => e2.url && 'kind' in e2 && 'sizeMb' in e2) && lastJ.external.some(e2 => e2.src === 'kb' && e2.kind === 'PDF'), JSON.stringify(lastJ.external || []).slice(0, 250));
 check('api/search item titles are clean', apiJ.items.every(i2 => !/[_.](pdf|epub|docx)/i.test(i2.file_name || '')), (apiJ.items[0] || {}).file_name || '');
 
 // 5. api/stats falls back to snapshot meta
@@ -621,6 +621,19 @@ for (const [p, b] of [
   const m = tgCalls.filter(c => c.method === 'sendMessage' && c.body.chat_id === 555008).pop();
   const ids = ((((m && m.body.reply_markup) || {}).inline_keyboard) || []).flat().map(b => b.callback_data || '').filter(d => d.startsWith('dl:'));
   check('bot: «كتاب صفوه الصفوه» finds صفوة الصفوة', ids.length > 0 && (m.body.text === '📚'), JSON.stringify(m && m.body).slice(0, 200));
+}
+
+
+// ---- archive.org is permanently removed from the sources ----
+{
+  const { status, j } = await apiGet('/api/search?q=' + encodeURIComponent('دراسات مقدمة خلدون'));
+  const all = JSON.stringify(j);
+  check('archive.org: api external list has no ia source or archive links', status === 200 && !(j.external || []).some(e => e.src === 'ia') && !/archive\.org|\/details\/|\/download\/dirasa-01/.test(all), all.slice(0, 200));
+  tgCalls.length = 0;
+  await fire({ update_id: Date.now() % 100000, message: { message_id: 41, chat: { id: 555009, type: 'private' }, from: { id: 555009, first_name: 'S' }, text: 'كتاب غير موجود محليا ٩٩ زززز' } });
+  await new Promise(r => setTimeout(r, 500));
+  const m = tgCalls.filter(c => c.method === 'sendMessage' && c.body.chat_id === 555009).pop();
+  check('archive.org: not-found message has no archive.org text or links', Boolean(m) && !/archive\.org/i.test(JSON.stringify(m.body)), JSON.stringify(m && m.body).slice(0, 200));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

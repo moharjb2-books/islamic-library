@@ -625,10 +625,7 @@ async function setSetting(env, key, value) {
   settingsCache.at = 0;
 }
 
-// ---------- external sources: Internet Archive live fallback ----------
-// Link-only federated search: when the local library has no match, offer a
-// few archive.org links. No hosting, no D1 writes; results cached in-isolate.
-const iaCache = new Map();
+// ---------- external sources (link-only; archive.org was removed at the owner's request) ----------
 // Sunni-curated external libraries: link-only federated fallback (no API key needed).
 const EXT_LIBS = [
   ['📚 الشاملة', e => 'https://shamela.ws/search?q=' + e],
@@ -642,79 +639,10 @@ function extLibRows(query) {
   return [btns.slice(0, 2), btns.slice(2)];
 }
 
-async function iaSearch(env, q, limit = 3) {
-  const key = (q || '').toLowerCase().trim();
-  if (!key) return [];
-  const hit = iaCache.get(key);
-  if (hit && Date.now() - hit.at < 600000) return hit.items;
-  const base = env.IA_API_BASE || 'https://archive.org';
-  const u = new URL(base + '/advancedsearch.php');
-  u.searchParams.set('q', `(${q}) AND mediatype:texts`);
-  for (const f of ['identifier', 'title', 'creator']) u.searchParams.append('fl[]', f);
-  u.searchParams.set('sort[]', 'downloads desc');
-  u.searchParams.set('rows', '10');
-  u.searchParams.set('output', 'json');
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 2000);
-  try {
-    const r = await fetch(u.toString(), { signal: ctrl.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBbot)' } });
-    const j = await r.json();
-    const docs = ((j.response && j.response.docs) || [])
-      .filter(d => d && d.identifier)
-      .filter(d => sunniOk(d.title, d.creator) && !IA_BULK_RE.test(String(d.title || '')))
-      // Skip hits with no real title: a bare identifier (WAQ59561) is not a book name.
-      .filter(d => d.title && String(d.title).trim() && String(d.title).trim() !== d.identifier)
-      // Only real title matches: archive.org ranks by downloads, not relevance.
-      .map(d => ({ ...d, rel: relScore(d.title, d.creator, q) }))
-      .filter(d => d.rel > 0)
-      .sort((a, b) => b.rel - a.rel);
-    // Same book, different scans: collapse identical titles, keep the best match.
-    const seenT = new Set();
-    const dedup = docs.filter(d => {
-      const k = titleKey(d.title);
-      if (seenT.has(k)) return false;
-      seenT.add(k);
-      return true;
-    }).slice(0, limit);
-    // Resolve a direct PDF/EPUB per item so the button downloads the book
-    // itself, like a channel result, instead of opening a search page.
-    const items = await Promise.all(dedup.map(async (d) => {
-      const title = String(d.title || d.identifier);
-      const page = { title: title.slice(0, 45), url: base + '/details/' + d.identifier };
-      try {
-        const c2 = new AbortController();
-        const t2 = setTimeout(() => c2.abort(), 2000);
-        try {
-          const mres = await fetch(`${base}/metadata/${encodeURIComponent(d.identifier)}`, { signal: c2.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBbot)' } });
-          const m = await mres.json();
-          const files = (m.files || []).filter(f => /\.(pdf|epub)$/i.test(f.name || ''));
-          const pick =
-            files.find(f => String(f.name || '').toLowerCase() === (d.identifier + '.pdf').toLowerCase()) ||
-            files.find(f => /_text\.pdf$/i.test(f.name || '')) ||
-            files.find(f => /\.pdf$/i.test(f.name || '') && !/_bw\.pdf$/i.test(f.name || '')) ||
-            files[0];
-          if (!pick) return page;
-          const mb = pick.size ? Math.round(Number(pick.size) / 1e6) : 0;
-          return {
-            title: title.slice(0, 36),
-            url: `${base}/download/${encodeURIComponent(d.identifier)}/${encodeURIComponent(pick.name)}`,
-            kind: /\.epub$/i.test(pick.name || '') ? 'EPUB' : 'PDF',
-            sizeMb: mb,
-          };
-        } finally { clearTimeout(t2); }
-      } catch (e) { return page; }
-    }));
-    iaCache.set(key, { at: Date.now(), items });
-    if (iaCache.size > 500) iaCache.clear();
-    return items;
-  } catch (e) { return []; } finally { clearTimeout(t); }
-}
-
 // Non-Sunni markers: external corpora are broad; drop obvious off-manhaj hits.
 const NON_SUNNI_RE = /(الشيع|الإمامية|الزيدية|الخميني|الكليني|المجلسي|الطوسي|الطباطبائي|زيد بن علي|الحر العاملي|الإسماعيلي|البهائية|القاديانية|الأحمدية|النصيرية|الدرزية|بابي)/;
 function sunniOk(...fields) { return !NON_SUNNI_RE.test(fields.filter(Boolean).join(' ')); }
 // IA bulk packs (whole-library zips) are noise for a single-book query.
-const IA_BULK_RE = /(6538|صيغة و+رد|صيغة ويب|صيغة htm|كتاب إسلامي كل ألف|6 ألف|HTM WEB|shamelah|موسوعة الكتب|الموسوعة المقروءة)/i;
 
 // aljam3.com (الجامع): free open API, ~63k Sunni-curated books. Search has no
 // files; a bounded detail call per hit resolves direct PDF/DOCX/TXT links.
@@ -1326,7 +1254,6 @@ function extRows(aj, ext, kbk) {
 }
 function extText(aj, ext, kbk) {
   return (aj.length ? '\n\n📘 من الجامع aljam3.com (تحميل مباشر):' : '')
-    + (ext.length ? '\n\n🌐 من archive.org (تحميل مباشر):' : '')
     + (kbk.length ? '\n\n📗 من كتاب أونلاين:' : '');
 }
 
@@ -1730,7 +1657,7 @@ async function handleUpdate(env, update, ctx2) {
       const needExt = !audioAsked && (!local.length || !hasMore);
       const [ajAll, iaAll, kbAll] = needExt ? await Promise.all([
         ajSearch(env, searchQ, 3),
-        iaSearch(env, searchQ, 3),
+        Promise.resolve([]),
         kbSearch(env, searchQ, 3),
       ]) : [[], [], []];
       const extCap = local.length ? 2 : 3;
@@ -1773,7 +1700,7 @@ async function handleUpdate(env, update, ctx2) {
         message_thread_id: msg.__threadId,
         // Cards only: no header line, no per-source headers. Telegram needs
         // non-empty text, so it is a single neutral emoji. The buttons are one
-        // ordered list: his channel, other channels, aljam3, archive.org, ketabonline.
+        // ordered list: his channel, other channels, aljam3, ketabonline.
         // Cards only. The one exception: when the bot quietly searched a part
         // of the phrase instead, it says which words it used.
         text: smartQ ? '🔍 ' + smartQ : '📚',
@@ -1896,7 +1823,7 @@ async function handleUpdate(env, update, ctx2) {
       if (!hasMore && !audioAsked3) {
         const [ajAll3, iaAll3, kbAll3] = await Promise.all([
           ajSearch(env, last.q, 3),
-          iaSearch(env, last.q, 3),
+          Promise.resolve([]),
           kbSearch(env, last.q, 3),
         ]);
         extLastRows = extRows((ajAll3 || []).slice(0, 2), (iaAll3 || []).slice(0, 2), (kbAll3 || []).slice(0, 2));
@@ -2151,7 +2078,7 @@ async function handleApi(env, request, path, ctx2) {
     const wantExt = q && !audioOnly && !sr.hasMore;
     const [aj2, ext2, kb2] = wantExt ? await Promise.all([
       ajSearch(env, usedQ, 3).catch(() => []),
-      iaSearch(env, usedQ, 3).catch(() => []),
+      Promise.resolve([]),
       kbSearch(env, usedQ, 3).catch(() => []),
     ]) : [[], [], []];
     const { items, hasMore } = sr;
