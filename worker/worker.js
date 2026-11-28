@@ -667,7 +667,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     if (minScore < 0.8) {
       // fuzzy mode: whole-query closeness. Needs at least half the words matched
       // and an average match quality of 0.5+ (so a nonsense query stays a miss).
-      if (s.cover < Math.ceil(words.length / 2) || s.score < 0.5 * words.length) continue;
+      if (s.cover < Math.ceil(words.length / 3) || s.score < (words.length <= 2 ? 0.5 : 0.4) * words.length) continue;
     } else if (s.score < minScore) continue;
     scoredRows.push({ id: r[0], pretty: prettyTitle(title), row: withRow ? snapRowFile(r) : null, ...s });
   }
