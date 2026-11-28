@@ -1109,7 +1109,7 @@ function junkTitle(t) {
   return false;
 }
 // A row is worth showing when its format is a book and its name reads like one.
-const ARCHIVE_BOOK_CHANNELS = new Set(['ilmiya_pdf', 'bahith_pdf', 'bahith_word', 'waqfeya_pdf', 'tihama_books']);
+const ARCHIVE_BOOK_CHANNELS = new Set([]);
 function junkRow(r) {
   const ext = String((r && r.ext) || '').toLowerCase();
   const archiveBook = (ext === 'zip' || ext === 'rar') && r && ARCHIVE_BOOK_CHANNELS.has(String(r.channel || '').toLowerCase());
