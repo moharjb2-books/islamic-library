@@ -693,13 +693,37 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     for (const g of chosen) candIdx.push(g);
     if (candIdx.length >= 260) break;
   }
+  // Typo'd words rarely share a shard with the right title. When 2+ query words exist
+  // exactly in the index, their posting intersection is a dense, accurate candidate set.
+  if (minScore < 0.8) {
+    try {
+      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 2);
+      if (exactW.length === 2 && words.length >= 3) {
+        const lists = [];
+        for (const p of exactW) {
+          const sh = await snapShard(await shardKey(p.tokens[0].t)).catch(() => null);
+          lists.push(sh && sh[p.tokens[0].t] ? sh[p.tokens[0].t] : []);
+        }
+        if (lists[0].length && lists[1].length) {
+          const set = new Set(lists[0]);
+          const both = lists[1].filter(g => set.has(g));
+          if (both.length) {
+            const m2 = await snapMeta().catch(() => null);
+            let pref = both;
+            if (m2 && m2.forced_lo != null) pref = both.filter(g => g >= m2.forced_lo && g <= m2.forced_hi).concat(both.filter(g => g < m2.forced_lo || g > m2.forced_hi));
+            candIdx.unshift(...pref.slice(0, 150));
+          }
+        }
+      }
+    } catch (e) {}
+  }
   const chunks = {};
   let fetches = 0;
   const scoredRows = [];
-  for (const g of candIdx.slice(0, 260)) {
+  for (const g of candIdx.slice(0, 300)) {
     const ci = Math.floor(g / 500);
     if (!chunks[ci]) {
-      if (fetches >= 9) break;
+      if (fetches >= 12) break;
       try { chunks[ci] = await snapGet('/rows/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
       catch (e) { continue; }
     }
