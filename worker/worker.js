@@ -1260,9 +1260,12 @@ function titleKey(name) {
   return norm(cleanTitle(name)).replace(/\s+/g, ' ').trim();
 }
 // One row per book (largest copy wins), his channel first, clean display titles.
+// Sources removed at the owner's request: never shown, even if a stale row exists.
+const BLOCKED_CHANNELS = new Set(['storytelchat']);
 function polishLocal(items, mainChannel) {
   const seen = new Map();
   for (const f of items) {
+    if (BLOCKED_CHANNELS.has(f.channel)) continue;
     const cleanTitle_ = cleanTitle(f.file_name || f.title);
     const clean = { ...f, title: cleanTitle_, file_name: cleanTitle_ };
     const k = titleKey(f.file_name || f.title) || String(f.id);
