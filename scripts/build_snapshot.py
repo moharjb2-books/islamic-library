@@ -94,6 +94,16 @@ for g, r in enumerate(rows):
         idx.setdefault(t[:2], {}).setdefault(t, []).append(g)
 
 nchunks = 0
+# Shrink guard: a rebuild smaller than the published snapshot (e.g. from a
+# partial or failed D1 read) must never replace it. Intentional removals set
+# ALLOW_SHRINK=1.
+try:
+    _cur = json.load(open(OUT + '/meta.json')).get('files', 0)
+except Exception:
+    _cur = 0
+if len(compact) < _cur and os.environ.get('ALLOW_SHRINK') != '1':
+    sys.exit(f'REFUSING to publish: rebuild has {len(compact)} rows < current snapshot {_cur}. Set ALLOW_SHRINK=1 only for an intentional removal.')
+
 for i in range(0, len(compact), CHUNK):
     with open(f'{OUT}/rows/c{i//CHUNK:03d}.json', 'w') as f:
         json.dump(compact[i:i+CHUNK], f, ensure_ascii=False, separators=(',', ':'))
