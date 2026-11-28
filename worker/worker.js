@@ -343,9 +343,17 @@ async function snapChunk(ci) {
   snapChunkCache.set(key, rows);
   return rows;
 }
-// Shard key rule (must match scripts/build_snapshot.py): 'ال'-words use 4 chars.
-function shardKey(t) { return (t.startsWith('ال') && t.length >= 4) ? t.slice(0, 4) : t.slice(0, 2); }
-// New key first; an older snapshot (2-char 'ال' shard) is the fallback during a rollout.
+// Shard key rule (must match scripts/build_snapshot.py): 2-char shards, any
+// prefix listed in meta.split is split one char deeper (repeat), so no shard is big.
+async function shardKey(t) {
+  let m = null;
+  try { m = await snapMeta(); } catch (e) {}
+  if (!m || !Array.isArray(m.split)) return (t.startsWith('ال') && t.length >= 4) ? t.slice(0, 4) : t.slice(0, 2);
+  if (!m._splitSet) m._splitSet = new Set(m.split);
+  let n = 2;
+  while (n < t.length && m._splitSet.has(t.slice(0, n))) n++;
+  return t.slice(0, n);
+}
 async function snapShard(key) {
   try { return await snapGet('/idx/' + encodeURIComponent(key) + '.json'); }
   catch (e) {
@@ -355,7 +363,7 @@ async function snapShard(key) {
 }
 async function snapPostings(word) {
   let shard;
-  try { shard = await snapShard(shardKey(word)); }
+  try { shard = await snapShard(await shardKey(word)); }
   catch (e) {
     if (e && e.status === 404) return [];  // no shard for this prefix = no matches
     throw e;  // snapshot unreachable: let searchFiles fall back to D1
@@ -599,13 +607,13 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   const perWord = [];
   for (const w of words) {
     let shard = {};
-    const prefs = new Set([shardKey(w)]);
+    const prefs = new Set([await shardKey(w)]);
     if (minScore < 0.8) {
-      // sound-alike first letters (ض/ظ, س/ص/ث, ت/ط, د/ذ/ز, ك/ق) live in other shards
+      // sound-alike letters (ض/ظ, س/ص/ث, ت/ط, د/ذ/ز, ك/ق) live in other shards
       const alt = { 'ض': 'ظ', 'ظ': 'ض', 'س': 'ص', 'ص': 'س', 'ث': 'س', 'ت': 'ط', 'ط': 'ت', 'د': 'ذ', 'ذ': 'د', 'ز': 'ذ', 'ك': 'ق', 'ق': 'ك' };
-      if (shardKey(w).length === 2) for (let k = 0; k < Math.min(2, w.length); k++) {
-        const a = alt[w[k]];
-        if (a) prefs.add((k === 0 ? a + w[1] : w[0] + a).slice(0, 2));
+      for (let k = 0; k < Math.min(2, w.length); k++) {
+        const a2 = alt[w[k]];
+        if (a2) prefs.add(await shardKey(w.slice(0, k) + a2 + w.slice(k + 1)));
       }
     }
     for (const pf of prefs) {
@@ -613,7 +621,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     }
     if (!Object.keys(shard).length) { perWord.push({ w, tokens: [] }); continue; }
     const tokens = [];
-    let budget = 500;
+    let budget = 300;
     for (const k of Object.keys(shard)) {
       if (k.length < 2) continue;
       let q = 0;
@@ -640,7 +648,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   const rare = ranked[0];
   const candIdx = [];
   for (const t of rare.tokens) {
-    const shard = await snapShard(shardKey(t.t)).catch(() => null);
+    const shard = await snapShard(await shardKey(t.t)).catch(() => null);
     const posts = shard ? shard[t.t] : null;
     if (!posts) continue;
     // Prefer the forced channel's id block (cr_wrr) over the newest channels,
