@@ -150,6 +150,7 @@ for i in range(0, len(compact), CHUNK):
     nchunks += 1
 
 SPLIT = set()
+KIDS = {}
 def write_shard(k, shard):
     s = json.dumps(shard, ensure_ascii=False, separators=(',', ':'))
     if len(s) > 120000 and len(k) < 7:
@@ -162,6 +163,7 @@ def write_shard(k, shard):
             if len(t) > len(k): sub.setdefault(t[:len(k)+1], {})[t] = v
             else: base[t] = v
         write_shard(k, base) if False else open(f'{OUT}/idx/{k}.json', 'w').write(json.dumps(base, ensure_ascii=False, separators=(',', ':')))
+        KIDS[k] = list(sub.keys())
         for kk, sh in sub.items(): write_shard(kk, sh)
         return
     with open(f'{OUT}/idx/{k}.json', 'w') as f:
@@ -188,7 +190,7 @@ with open(f'{OUT}/latest.json', 'w') as f:
 forced = set(r[0] for r in db.execute('SELECT username FROM forced_channels WHERE active = 1'))
 fg = [g for g, r in enumerate(rows) if (r[6] or '') in forced]
 meta = {'v': 1, 'generated_at': int(time.time()), 'files': len(compact),
-        'channels': channels, 'chunks': nchunks, 'idx_shards': len(os.listdir(OUT + '/idx')), 'split': sorted(SPLIT),
+        'channels': channels, 'chunks': nchunks, 'idx_shards': len(os.listdir(OUT + '/idx')), 'split': sorted(SPLIT), 'kids': {p: sorted(c) for p, c in KIDS.items()},
         'forced_channels': sorted(forced),
         'forced_lo': min(fg) if fg else None, 'forced_hi': max(fg) if fg else None}
 with open(f'{OUT}/meta.json', 'w') as f:
