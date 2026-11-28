@@ -308,6 +308,12 @@ async function snapMeta() {
   snapMetaCache = { at: Date.now(), meta };
   return meta;
 }
+async function totalLine() {
+  try {
+    const m = await snapMeta();
+    return `\n📚 إجمالي المكتبة الآن: ${Number(m.files).toLocaleString('en-US')} كتاب`;
+  } catch (e) { return ''; }
+}
 function snapRowFile(r) {
   return { id: r[0], title: r[1], file_name: r[2], author: r[3], ext: r[4], size_bytes: r[5],
            channel: r[6], message_id: r[7], link: r[8], file_id: r[9], delivery: r[10], created_at: r[11] };
@@ -868,11 +874,11 @@ async function handleExportIngest(env, chatId, msg) {
   try {
     const r = await ingestExportFile(env, doc.file_id);
     if (queued) { try { await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(pkey).run(); } catch (e) {} }
-    await tg(env, 'sendMessage', { chat_id: chatId, text: `✅ «${r.chName}»: وصلني ${r.count} ملف وتمت أرشفتهم. هتظهروا في البحث خلال دقائق.` });
+    await tg(env, 'sendMessage', { chat_id: chatId, text: `✅ تم إضافة قناة «${r.chName}»: ${r.count} كتاب. هيظهروا في البحث بعد التحديث القادم (دقائق).` + await totalLine() });
   } catch (e) {
     console.error('handleExportIngest failed:', (e && e.stack) || e);
     await tg(env, 'sendMessage', { chat_id: chatId, text: queued
-      ? '📥 استلمت الملف وهيتضاف تلقائي أول ما قاعدة البيانات تشتغل (بعد ريست الحد اليومي حوالي 2 الفجر). مش هيضيع.'
+      ? '📥 استلمت الملف. قاعدة البيانات واقفة دلوقتي (حد يومي)، فهيتضاف تلقائي بعد الريست حوالي 2 الفجر ويظهر في البحث بعدها. مش هيضيع.' + await totalLine()
       : '📥 استلمت الملف، بس التخزين مش متاح دلوقتي. الملف فاضل في الشات وهيتضاف بعد ريست الحد اليومي.' });
   }
 }
@@ -1585,16 +1591,22 @@ async function handleUpdate(env, update, ctx2) {
         ? msg.forward_from_chat.username.toLowerCase() : '';
       const title = doc.file_name || msg.caption || 'ملف';
       const ext0 = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
-      await upsertFile(env, {
-        title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
-        ext: ext0, size_bytes: doc.file_size || 0,
-        channel: fwd, message_id: msg.forward_from_message_id || 0,
-        link: fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : '',
-        file_id: doc.file_id, delivery: 'file_id',
-      });
+      let stored = true;
+      try {
+        await upsertFile(env, {
+          title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
+          ext: ext0, size_bytes: doc.file_size || 0,
+          channel: fwd, message_id: msg.forward_from_message_id || 0,
+          link: fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : '',
+          file_id: doc.file_id, delivery: 'file_id',
+        });
+      } catch (e) { stored = false; console.error('owner file upsert failed:', (e && e.message) || e); }
+      const bt = title.replace(/\.[A-Za-z0-9]{1,5}$/, '');
       await tg(env, 'sendMessage', {
         chat_id: chatId,
-        text: `✅ تمت إضافة «${title}» إلى المكتبة.\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}`,
+        text: stored
+          ? `✅ تم إضافة كتاب «${bt}»\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\nيظهر في البحث بعد التحديث القادم (دقائق).` + await totalLine()
+          : `📥 استلمت «${bt}» لكن قاعدة البيانات واقفة دلوقتي (حد يومي) فمقدرتش أسجله. أعد إرساله بعد 2 الفجر وهيتضاف ويظهر في البحث.` + await totalLine(),
       });
       return;
     }
