@@ -632,5 +632,14 @@ for (const [p, b] of [
   const wq = (j.external || []).filter(e => e.src === 'wq');
   check('waqfeya: api external has a waqfeya book-page link with Arabic title, no non-Sunni/irrelevant', status === 200 && wq.length === 1 && wq[0].url.startsWith('https://waqfeya.net/books/') && wq[0].title.includes('مقدمة ابن خلدون') && !JSON.stringify(j.external).includes('بحار'), JSON.stringify(j.external || []).slice(0, 300));
 }
+
+// ---- owner JSON upload: kept for inspection, never ingested ----
+{
+  tgCalls.length = 0;
+  await fire({ update_id: 777001, message: { message_id: 77, chat: { id: 999999, type: 'private' }, from: { id: 999999, first_name: 'O' }, document: { file_id: 'FID1', file_unique_id: 'UNQ1', file_name: 'result.json', file_size: 1234 } } });
+  await new Promise(r => setTimeout(r, 400));
+  const rep = tgCalls.filter(c => c.method === 'sendMessage' && c.body.chat_id === 999999).map(c => c.body.text).join('|');
+  check('owner json upload is acknowledged without catalog change', rep.includes('مفيش أي تغيير في المكتبة') && !rep.includes('أرشفتهم') && !tgCalls.some(c => c.method === 'getFile'), rep.slice(0, 200));
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
