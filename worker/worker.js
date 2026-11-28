@@ -184,7 +184,7 @@ function fmtSize(b) {
   b = Number(b) || 0;
   if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
   if (b >= 1024) return (b / 1024).toFixed(0) + ' KB';
-  return b + ' B';
+  return b > 0 ? b + ' B' : '';
 }
 
 // ---------- settings ----------
@@ -1109,7 +1109,7 @@ function junkTitle(t) {
   return false;
 }
 // A row is worth showing when its format is a book and its name reads like one.
-const ARCHIVE_BOOK_CHANNELS = new Set([]);
+const ARCHIVE_BOOK_CHANNELS = new Set(['ilmiya_pdf', 'bahith_pdf', 'bahith_word', 'waqfeya_pdf']);
 function junkRow(r) {
   const ext = String((r && r.ext) || '').toLowerCase();
   const archiveBook = (ext === 'zip' || ext === 'rar') && r && ARCHIVE_BOOK_CHANNELS.has(String(r.channel || '').toLowerCase());
