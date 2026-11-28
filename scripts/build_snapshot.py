@@ -34,6 +34,13 @@ def norm(s):
 # in the row data (delivery by id still works) but are never indexed or listed.
 BOOK_EXTS = {'pdf','epub','doc','docx','txt','rtf','mobi','azw3','azw','djvu','chm','ppt','pptx','xls','xlsx'}
 AUDIO_EXTS = {'mp3','m4a','ogg','oga','opus','wav','aac','flac','weba','audio'}
+# Channels whose whole library is posted as zip/rar archives of books: their
+# archives are the books, so they are listed and indexed.
+ARCHIVE_BOOK_CHANNELS = set()
+def visible_row2(ext, title, fname, ch):
+    if (ext or '').lower() in ('zip', 'rar') and ch in ARCHIVE_BOOK_CHANNELS:
+        return not junk_title(fname and re.sub(r'\.[A-Za-z0-9]{1,5}$', '', fname) if False else (title or fname))
+    return visible_row(ext, title, fname)
 def junk_title(t):
     s = (t or '').strip()
     if not s:
@@ -78,12 +85,15 @@ for STAGED_ONE in _staged_files:
         # partial D1 copy: drop it, the staged export is the complete source
         rows = [r for r in rows if r[6] != ch]
     bot_member = st.get('bot_member')
+    if any((it.get('ext') or '').lower() in ('zip', 'rar') for it in st['items'][:50]) and sum(1 for it in st['items'] if (it.get('ext') or '').lower() in ('zip', 'rar')) > 0.8 * len(st['items']):
+        ARCHIVE_BOOK_CHANNELS.add(ch)
+    added_at = int(st.get('added_at') or _os.path.getmtime(STAGED_ONE))
     next_id = max(r[0] for r in rows) + 1
     for it in st['items']:
         mid = it['message_id']
         rows.append((next_id, it['title'], it.get('file_name') or it['title'], it.get('author') or '',
                      (it.get('ext') or '').lower(), it.get('size_bytes') or 0, ch, mid,
-                     f'https://t.me/{ch}/{mid}', '', 'copy' if bot_member else 'link', 0))
+                     f'https://t.me/{ch}/{mid}', '', 'copy' if bot_member else 'link', added_at))
         next_id += 1
     print('staged merged:', len(st['items']), 'from', ch)
 
@@ -100,7 +110,7 @@ for g, r in enumerate(rows):
     compact.append([rid, title, fname or '', author or '', (ext or '').lower(), size or 0,
                     ch, mid or 0, link or '', fid or '', delivery or 'link', created or 0])
     byid.setdefault(rid % 64, []).append([rid, g])
-    if not visible_row(ext, title, fname):
+    if not visible_row2(ext, title, fname, ch):
         continue  # junk row: keep for delivery, never index it
     toks = set((norm(title) + ' ' + norm(author)).split())
     for t in toks:
@@ -132,7 +142,7 @@ for k, lst in byid.items():
     with open(f'{OUT}/byid/b{k}.json', 'w') as f:
         json.dump(lst, f, separators=(',', ':'))
 
-latest = sorted([r for r in compact if visible_row(r[4], r[1], r[2])],
+latest = sorted([r for r in compact if visible_row2(r[4], r[1], r[2], r[6])],
                 key=lambda r: (r[11], r[0]), reverse=True)[:300]
 with open(f'{OUT}/latest.json', 'w') as f:
     json.dump({'items': latest}, f, ensure_ascii=False, separators=(',', ':'))
