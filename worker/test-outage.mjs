@@ -343,6 +343,8 @@ async function apiSearch(q) {
 }
 let j = await apiSearch('ابن كثيرر');
 check("'ابن كثيرر' suggests ابن كثير books first", Boolean(((j.items && j.items[0]) || (j.suggestions && j.suggestions[0])) && ((j.items && j.items[0]) || j.suggestions[0]).title.includes('ابن كثير')), JSON.stringify(j.suggestions || j.items && j.items.slice(0,2)));
+j = await apiSearch('التنبيوات السنيوية');
+check("'التنبيوات السنيوية' finds التنبيهات السنية in top 3", ((j.items || []).slice(0, 3)).some(x => /التنبيهات السنية/.test(x.title)), JSON.stringify((j.items || []).slice(0, 3).map(x => x.title)));
 j = await apiSearch('تفسير ابن كثيرر');
 check("'تفسير ابن كثيرر' top suggestion is تفسير ابن كثير", Boolean(((j.items && j.items[0]) || (j.suggestions && j.suggestions[0])) && /تفسير ابن كثير/.test(((j.items && j.items[0]) || j.suggestions[0]).title)), JSON.stringify(j.suggestions));
 j = await apiSearch('صحيح البخارى');

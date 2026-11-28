@@ -216,6 +216,9 @@ async function getSettings(env) {
 // exact 1.0, prefix 0.85, contained 0.7, typo(1) 0.6, typo(2) 0.4.
 // Rows rank by token coverage first (every query word matched beats one
 // strong match), then total quality; author matches add a small bonus.
+// Consonant skeleton: drops ا و ي ه after the first letter, so ه/و/ي confusions and
+// extra vowel letters ("التنبيوات" vs "التنبيهات") compare equal.
+function skel(x) { return x.length < 4 ? x : x[0] + x.slice(1).replace(/[اويهى]/g, ''); }
 function wordQuality(w, titleToks, authorToks) {
   let best = 0;
   for (const t of titleToks) {
@@ -232,6 +235,7 @@ function wordQuality(w, titleToks, authorToks) {
       if (pw === pt) q = 0.6;
       else if (pw.length >= 4 && editDist(pw, pt, 1) <= 1) q = 0.5;
     }
+    if (q === 0 && w.length >= 4 && t.length >= 4 && skel(w) === skel(t)) q = 0.6;
     if (q > best) best = q;
     if (best === 1) break;
   }
@@ -366,6 +370,21 @@ async function snapShard(key) {
     try { return await snapGet('/idx/' + encodeURIComponent(key.slice(0, n)) + '.json'); }
     catch (e) { if (!(e && e.status === 404) || n === 2) throw e; }
   }
+}
+// Fuzzy variant: a typo in the last prefix char names a sibling shard that may not
+// exist; then load up to 4 sibling shards one edit away (meta.kids lists children).
+async function snapShardFuzzy(key) {
+  try { return await snapGet('/idx/' + encodeURIComponent(key) + '.json'); }
+  catch (e) { if (!(e && e.status === 404)) throw e; }
+  let m = null;
+  try { m = await snapMeta(); } catch (e) {}
+  const parent = key.slice(0, -1);
+  const kids = m && m.kids && m.kids[parent];
+  if (!kids) return snapShard(key);
+  const near = kids.filter(k => k !== key && editDist(k, key, 1) <= 1).slice(0, 4);
+  const out = {};
+  for (const k of near) { try { Object.assign(out, await snapGet('/idx/' + encodeURIComponent(k) + '.json')); } catch (e) {} }
+  return out;
 }
 async function snapPostings(word) {
   let shard;
@@ -623,7 +642,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
       }
     }
     for (const pf of prefs) {
-      try { Object.assign(shard, await snapShard(pf)); } catch (e) {}
+      try { Object.assign(shard, await snapShardFuzzy(pf)); } catch (e) {}
     }
     if (!Object.keys(shard).length) { perWord.push({ w, tokens: [] }); continue; }
     const tokens = [];
@@ -632,13 +651,14 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
       if (k.length < 2) continue;
       let q = 0;
       if (k === w) q = 1.0;
-      else if (k.startsWith(w)) q = 0.85;
-      else if (k.includes(w) && w.length >= 3) q = 0.7;
+      else if (k.startsWith(w) && (w.length >= 4 || minScore >= 0.8)) q = 0.85;
+      else if (k.includes(w) && w.length >= 3 && (w.length >= 4 || minScore >= 0.8)) q = 0.7;
       else if (Math.abs(k.length - w.length) <= 3 && (k[0] === w[0] || (minScore < 0.8 && phon(k[0]) === phon(w[0])))) {
         if (budget-- <= 0) break;
         const d = editDist(w, k, 2);
         q = d === 1 ? 0.6 : d === 2 ? 0.4 : 0;
         if (q === 0 && minScore < 0.8 && w.length >= 3 && phon(w) === phon(k)) q = 0.6;
+        if (q === 0 && minScore < 0.8 && w.length >= 4 && skel(w) === skel(k)) q = 0.65;
       }
       if (q > 0) tokens.push({ t: k, q, n: shard[k].length });
     }
@@ -648,7 +668,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   // Candidate rows come from the RAREST word's best tokens (bounded), then
   // every candidate is scored against ALL query words, coverage first.
   const ranked = perWord.filter(p => p.tokens.length)
-    .map(p => ({ ...p, size: p.tokens.reduce((a, t) => a + Math.min(t.n, 50) * t.q, 0) }))
+    .map(p => ({ ...p, size: p.tokens.reduce((a, t) => a + Math.min(t.n, 20000) * t.q, 0) }))
     .sort((a, b) => a.size - b.size);
   if (!ranked.length) return [];
   const rare = ranked[0];
@@ -692,7 +712,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     if (minScore < 0.8) {
       // fuzzy mode: whole-query closeness. Needs at least half the words matched
       // and an average match quality of 0.5+ (so a nonsense query stays a miss).
-      if (s.cover < Math.ceil(words.length / 3) || s.score < (words.length <= 2 ? 0.5 : words.length === 3 ? 0.4 : 0.3) * words.length) continue;
+      if (s.cover < Math.ceil(words.length / 3) || s.score + 0.3 < (words.length <= 2 ? 0.5 : words.length === 3 ? 0.4 : 0.3) * words.length) continue;
     } else if (s.score < minScore) continue;
     scoredRows.push({ id: r[0], pretty: prettyTitle(title), row: withRow ? snapRowFile(r) : null, ...s });
   }
