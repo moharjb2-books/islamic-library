@@ -103,7 +103,12 @@ for STAGED_ONE in _staged_files:
     print('staged merged:', len(st['items']), 'from', ch)
 
 os.makedirs(OUT + '/rows', exist_ok=True)
+import shutil as _sh
+_sh.rmtree(OUT + '/idx', ignore_errors=True)  # drop stale shards (keys change when the sharding rule changes)
 os.makedirs(OUT + '/idx', exist_ok=True)
+def shard_key(t):
+    # 'ال' starts a huge share of all tokens: shard those by 4 chars so no shard is MBs of JSON
+    return t[:4] if (t.startswith('\u0627\u0644') and len(t) >= 4) else t[:2]
 os.makedirs(OUT + '/byid', exist_ok=True)
 
 # row chunks + byid + index
@@ -126,7 +131,7 @@ for g, r in enumerate(rows):
     toks = set((norm(title) + ' ' + norm(author)).split())
     for t in toks:
         if not t: continue
-        idx.setdefault(t[:2], {}).setdefault(t, []).append(g)
+        idx.setdefault(shard_key(t), {}).setdefault(t, []).append(g)
 
 nchunks = 0
 # Shrink guard: a rebuild smaller than the published snapshot (e.g. from a
