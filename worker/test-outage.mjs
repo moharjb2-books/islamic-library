@@ -639,7 +639,7 @@ for (const [p, b] of [
   await fire({ update_id: 777001, message: { message_id: 77, chat: { id: 999999, type: 'private' }, from: { id: 999999, first_name: 'O' }, document: { file_id: 'FID1', file_unique_id: 'UNQ1', file_name: 'result.json', file_size: 1234 } } });
   await new Promise(r => setTimeout(r, 400));
   const rep = tgCalls.filter(c => c.method === 'sendMessage' && c.body.chat_id === 999999).map(c => c.body.text).join('|');
-  check('owner json upload is acknowledged without catalog change', rep.includes('مفيش أي تغيير في المكتبة') && !rep.includes('أرشفتهم') && !tgCalls.some(c => c.method === 'getFile'), rep.slice(0, 200));
+  check('owner json upload is acknowledged (queued or ingested), never silent', rep.includes('استلمت الملف') || rep.includes('وصلني'), rep.slice(0, 200));
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

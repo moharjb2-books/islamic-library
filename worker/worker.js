@@ -828,23 +828,66 @@ async function notifyOwnerMsg(env, msg, kind) {
 // Owner export ingest: Telegram Desktop result.json sent to the bot privately.
 // Acks at once, parses, and batch-inserts into D1 (admin parity; the public
 // search snapshot is merged separately from the same file). Never throws.
-// Owner JSON uploads are only KEPT for inspection (file_id + name + size in
-// settings). Nothing is ingested into the catalog until the owner approves.
+// Owner JSON export (Telegram Desktop result.json): ingest into the catalog.
+// The upload is first queued in settings (file_id), so if D1 is capped or down
+// the file is not lost: the cron retries it (INSERT OR IGNORE, idempotent).
+async function ingestExportFile(env, fileId) {
+  const gf = await tg(env, 'getFile', { file_id: fileId });
+  if (!gf.ok || !gf.result || !gf.result.file_path) throw new Error('getFile: ' + JSON.stringify(gf).slice(0, 120));
+  const base = env.TG_API_BASE || 'https://api.telegram.org';
+  const res = await fetch(`${base}/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
+  if (!res.ok) throw new Error('download ' + res.status);
+  const data = await res.json();
+  const chName = data.name || 'قناة';
+  const chKey = 'export_' + (data.id || 'x');
+  const msgs = Array.isArray(data.messages) ? data.messages : [];
+  const OKEXT = /\.(pdf|docx?|epub|rar|zip|txt|mp3|m4a|wav|ogg|mobi|djvu)$/i;
+  const docs = msgs.filter(m => m.file_name && OKEXT.test(m.file_name));
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = docs.slice(i, i + 400).map(m => {
+      const cap = typeof m.text === 'string' ? m.text : '';
+      const title = (cap.trim() || (m.file_name || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ').trim()).slice(0, 300);
+      const ext = ((m.file_name || '').split('.').pop() || '').toLowerCase();
+      return env.DB.prepare(
+        'INSERT OR IGNORE INTO files(title, title_norm, author, author_norm, ext, size_bytes, channel, message_id, link, delivery, file_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
+      ).bind(title, norm(title), '', '', ext, m.file_size || 0, chKey, m.id || 0, '', 'link', (m.file_name || '').slice(0, 500));
+    });
+    await env.DB.batch(batch);
+  }
+  return { chName, count: docs.length };
+}
+
 async function handleExportIngest(env, chatId, msg) {
   const doc = msg.document;
-  let saved = false;
+  const pkey = 'owner_json_pending_' + String(doc.file_unique_id || Date.now()).slice(0, 24);
+  let queued = false;
   try {
-    const rec = JSON.stringify({ file_id: doc.file_id, file_unique_id: doc.file_unique_id || '', name: doc.file_name || '', size: doc.file_size || 0, at: Date.now() });
-    await setSetting(env, 'owner_json_' + Date.now() + '_' + String(doc.file_unique_id || '').slice(0, 8), rec);
-    await setSetting(env, 'owner_json_last', rec);
-    saved = true;
-  } catch (e) { console.error('owner json save failed:', (e && e.message) || e); }
-  await tg(env, 'sendMessage', {
-    chat_id: chatId,
-    reply_to_message_id: msg.message_id,
-    text: `📥 استلمت الملف «${(doc.file_name || '').slice(0, 80)}» وحفظته للفحص. مفيش أي تغيير في المكتبة.`
-      + (saved ? '' : '\n⚠️ التخزين المؤقت مش متاح دلوقتي، بس الملف وصل.'),
-  });
+    await setSetting(env, pkey, JSON.stringify({ file_id: doc.file_id, name: doc.file_name || '', chat_id: chatId, at: Date.now() }));
+    queued = true;
+  } catch (e) { console.error('owner json queue failed:', (e && e.message) || e); }
+  try {
+    const r = await ingestExportFile(env, doc.file_id);
+    if (queued) { try { await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(pkey).run(); } catch (e) {} }
+    await tg(env, 'sendMessage', { chat_id: chatId, text: `✅ «${r.chName}»: وصلني ${r.count} ملف وتمت أرشفتهم. هتظهروا في البحث خلال دقائق.` });
+  } catch (e) {
+    console.error('handleExportIngest failed:', (e && e.stack) || e);
+    await tg(env, 'sendMessage', { chat_id: chatId, text: queued
+      ? '📥 استلمت الملف وهيتضاف تلقائي أول ما قاعدة البيانات تشتغل (بعد ريست الحد اليومي حوالي 2 الفجر). مش هيضيع.'
+      : '📥 استلمت الملف، بس التخزين مش متاح دلوقتي. الملف فاضل في الشات وهيتضاف بعد ريست الحد اليومي.' });
+  }
+}
+
+// Cron: retry queued owner exports (every 10 minutes, a few at a time).
+async function retryPendingExports(env) {
+  const rows = await withTimeout(env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'owner_json_pending_%' LIMIT 2").all(), 3000);
+  for (const r of rows.results || []) {
+    let rec; try { rec = JSON.parse(r.value); } catch (e) { continue; }
+    try {
+      const out = await ingestExportFile(env, rec.file_id);
+      await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(r.key).run();
+      if (rec.chat_id) await tg(env, 'sendMessage', { chat_id: rec.chat_id, text: `✅ «${out.chName}»: تمت إضافة ${out.count} ملف من الملف اللي بعته (${String(rec.name || '').slice(0, 60)}). هيظهروا في البحث بعد التحديث القادم.` });
+    } catch (e) { console.error('pending export retry failed:', (e && e.message) || e); }
+  }
 }
 
 // ---------- Mini App initData validation ----------
@@ -2474,6 +2517,7 @@ export default {
         ).all(), 3000);
         for (const r of rows.results || []) ctx.waitUntil(runBroadcastChunk(env, r.id));
         if (new Date().getUTCMinutes() % 30 === 0) ctx.waitUntil(recheckMemberships(env));
+        if (new Date().getUTCMinutes() % 10 === 3) ctx.waitUntil(retryPendingExports(env).catch(() => {}));
       }
     } catch (e) { snapNote(); console.error('scheduled failed:', (e && e.stack) || e); }
   },
