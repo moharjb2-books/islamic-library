@@ -621,7 +621,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     }
     if (!Object.keys(shard).length) { perWord.push({ w, tokens: [] }); continue; }
     const tokens = [];
-    let budget = 300;
+    let budget = 500;
     for (const k of Object.keys(shard)) {
       if (k.length < 2) continue;
       let q = 0;
@@ -2242,6 +2242,12 @@ async function handleApi(env, request, path, ctx2) {
     const perPage = parseInt(settings.per_page, 10) || 10;
     // Local channels and external libraries searched together, in parallel.
     const audioOnly = ext === 'audio';
+    // Edge cache: popular and repeated queries are answered without touching the index (10 min).
+    const ckey = (q && typeof caches !== 'undefined' && caches.default)
+      ? new Request('https://searchcache.internal/' + encodeURIComponent(norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+    if (ckey) {
+      try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
+    }
     const tSearch = Date.now();
     let usedQ = q;
     let sr = await searchFiles(env, usedQ, ext, off, perPage);
@@ -2275,8 +2281,12 @@ async function handleApi(env, request, path, ctx2) {
     const external = (aj2 || []).slice(0, cap).map(a2 => ({ title: a2.title, url: a2.url, src: 'aj', kind: a2.kind || '', sizeMb: a2.sizeMb || 0 }))
       .concat((ext2 || []).slice(0, cap).map(e2 => ({ title: e2.title, url: e2.url, src: 'wq', kind: e2.kind || '', sizeMb: e2.sizeMb || 0 })))
       .concat((kb2 || []).slice(0, cap).map(k2 => ({ title: k2.title, url: k2.pdf || k2.url, src: 'kb', kind: k2.kind || '', sizeMb: k2.pdfSize || 0 })));
-    return json({ items: local.map(publicFile), hasMore, counts, suggestions, external,
-      query_used: usedQ !== q ? usedQ : undefined });
+    const payload = { items: local.map(publicFile), hasMore, counts, suggestions, external,
+      query_used: usedQ !== q ? usedQ : undefined };
+    if (ckey && local.length) {
+      try { defer(ctx2, caches.default.put(ckey, new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=600' } }))); } catch (e) {}
+    }
+    return json(payload);
   }
 
   if (path === '/api/me') {
