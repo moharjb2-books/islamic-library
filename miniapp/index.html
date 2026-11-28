@@ -414,7 +414,7 @@ window.goAdmin = function() { state.isAdminView = true; loadAdmin(); };
 
 function chipsHtml() {
   const counts = state.counts;
-  return `<div class="chips">` + Object.keys(EXT_LABELS).map(k => {
+  return `<div class="chips">` + Object.keys(EXT_LABELS).filter(k => k !== 'audio' || state.ext === 'audio' || (counts && counts.audio > 0)).map(k => {
     const n = counts && counts[k] !== undefined ? ` ${counts[k]}` : '';
     return `<button class="chip ${state.ext === k ? 'on' : ''}" onclick="setExt('${k}')">${EXT_LABELS[k]}${n}</button>`;
   }).join('') + `</div>`;
