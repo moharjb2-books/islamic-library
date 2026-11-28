@@ -247,7 +247,10 @@ function scoreRow(words, titleNorm, authorNorm) {
     total += Math.max(q.title, q.author * 0.95);
     if (q.author > 0) authorHit = 1;
   }
-  return { cover, score: total + authorHit * 0.3 };
+  // Whole-title similarity: extra title words the query did not ask for cost a
+  // little, so the closest (shortest matching) title ranks first on equal coverage.
+  const extra = Math.max(0, titleToks.length - words.length);
+  return { cover, score: total + authorHit * 0.3 - Math.min(0.3, extra * 0.02) };
 }
 function rankScored(rows, limit, seenT) {
   rows.sort((a, b) => b.cover - a.cover || b.score - a.score);
@@ -258,7 +261,7 @@ function rankScored(rows, limit, seenT) {
     const key = pt.replace(/[\d٠-٩]+/g, ' ').replace(/[^\p{L} ]/gu, ' ').replace(/\s+/g, ' ').trim();
     if (seenT.has(key)) continue;
     seenT.add(key);
-    out.push({ id: r.id, title: pt });
+    out.push({ id: r.id, title: pt, row: r.row || undefined });
     if (out.length >= limit) break;
   }
   return out;
@@ -354,6 +357,27 @@ async function snapPostings(word) {
   out.sort((a, b) => a - b);
   return out;
 }
+// Forgiving fallback: when a query finds fewer than 5 exact results (typos,
+// a wrong word, partial words), fill up with the closest titles, ranked by
+// word coverage then closeness (prefix / contained / 1-2 typos), junk-filtered.
+async function fuzzyFill(q, pool, ext, includeAudio, want) {
+  let sug = [];
+  try { sug = await snapSuggest(q, 14, 0.35, true); } catch (e) { return pool; }
+  const seen = new Set(pool.map(r => titleKey(r.file_name || r.title)));
+  const have = new Set(pool.map(r => r.id));
+  const out = pool.slice();
+  for (const g of sug) {
+    const row = g.row;
+    if (!row || have.has(row.id)) continue;
+    if (junkRow(row) || !extFilterOk(row.ext, ext, includeAudio)) continue;
+    const key = titleKey(row.file_name || row.title) || String(row.id);
+    if (seen.has(key)) continue;
+    seen.add(key); have.add(row.id);
+    out.push(row);
+    if (out.length >= want) break;
+  }
+  return out;
+}
 async function snapSearch(q, ext, offset, limit, includeAudio) {
   const nq = norm(q);
   const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20));
@@ -364,7 +388,13 @@ async function snapSearch(q, ext, offset, limit, includeAudio) {
     return { items: rows.slice(offset, offset + limit), hasMore: offset + limit < rows.length, counts: null };
   }
   const lists = (await Promise.all(words.map(snapPostings))).filter(l => l.length);
-  if (lists.length < words.length) return { items: [], hasMore: false };
+  if (lists.length < words.length) {
+    if (offset === 0 && q) {
+      const fz = await fuzzyFill(q, [], ext, includeAudio, 10);
+      if (fz.length) return { items: fz.slice(0, limit), hasMore: false, counts: { all: fz.length, capped: false }, fuzzy: true };
+    }
+    return { items: [], hasMore: false };
+  }
   lists.sort((a, b) => a.length - b.length);
   let cand = lists[0];
   for (let i = 1; i < lists.length && cand.length; i++) {
@@ -444,7 +474,12 @@ async function snapSearch(q, ext, offset, limit, includeAudio) {
     }
     i += BATCH;
   }
-  const sortedAll = volSort(pool);
+  let sortedAll = volSort(pool);
+  let fuzzy = false;
+  if (offset === 0 && sortedAll.length < 5) {
+    const filled = await fuzzyFill(q, sortedAll, ext, includeAudio, 10);
+    if (filled.length > sortedAll.length) { sortedAll = filled; fuzzy = true; }
+  }
   const hasMore = offset + limit < sortedAll.length;
   return { items: sortedAll.slice(offset, offset + limit), hasMore,
            counts: { all: sortedAll.length, capped: pool.length >= POOL_MAX } };
@@ -537,7 +572,7 @@ async function snapGetFileById(id) {
   const r = chunk[g % 500];
   return r ? snapRowFile(r) : null;
 }
-async function snapSuggest(q, limit) {
+async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   const words = norm(q).split(/\s+/).filter(x => x.length >= 2).slice(0, 6).map(x => x.slice(0, 20));
   if (!words.length) return [];
   // Per word: matched index tokens (exact/prefix/typo) with quality and size.
@@ -607,8 +642,13 @@ async function snapSuggest(q, limit) {
     const title = String(r[1] || '').trim();
     if (!title || junkRow(snapRowFile(r))) continue;
     const s = scoreRow(words, norm(title), norm(String(r[3] || '')));
-    if (s.cover === 0 || s.score < 0.8) continue;
-    scoredRows.push({ id: r[0], pretty: prettyTitle(title), ...s });
+    if (s.cover === 0) continue;
+    if (minScore < 0.8) {
+      // fuzzy mode: whole-query closeness. Needs at least half the words matched
+      // and an average match quality of 0.5+ (so a nonsense query stays a miss).
+      if (s.cover < Math.ceil(words.length / 2) || s.score < 0.5 * words.length) continue;
+    } else if (s.score < minScore) continue;
+    scoredRows.push({ id: r[0], pretty: prettyTitle(title), row: withRow ? snapRowFile(r) : null, ...s });
   }
   return rankScored(scoredRows, limit, new Set());
 }
