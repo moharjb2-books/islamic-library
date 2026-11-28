@@ -23,6 +23,8 @@ for m in d['messages']:
         t2=re.sub(r'^(?:\d+_)*[A-Za-z]+\d+_','',t2)
         t2=re.sub(r'_?PDF$','',t2,flags=re.I).replace('_',' ').strip()
         if len(t2)>=3: title=t2
+    title=re.sub(r'^[A-Za-z]{2,}\d{3,}\s+','',title)
+    title=re.sub(r'\s+(PDF|WORD|DOCX?)$','',title,flags=re.I).strip() or title
     title=title[:300]
     if R.search(title+' '+fn): drop+=1; continue
     items.append({'message_id':m['id'],'title':title,'file_name':fn,'ext':fn.rsplit('.',1)[-1].lower(),'size_bytes':m.get('file_size') or 0})

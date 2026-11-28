@@ -79,7 +79,10 @@ for STAGED_ONE in _staged_files:
     st = json.load(open(STAGED_ONE))
     ch = st['channel']
     if any((it.get('ext') or '').lower() in ('zip', 'rar') for it in st['items'][:50]) and sum(1 for it in st['items'] if (it.get('ext') or '').lower() in ('zip', 'rar')) > 0.8 * len(st['items']):
-        pass  # zip libraries stay hidden (archives are not listed as books)
+        ARCHIVE_BOOK_CHANNELS.add(ch)  # zip libraries: searchable, never on the latest shelf
+    if ch in _os.environ.get('FORCE_RESTAGE', '').split(','):
+        rows = [r for r in rows if r[6] != ch]
+        _have_n[ch] = 0
     if _have_n.get(ch, 0) >= len(st['items']):
         _aa = int(st.get('added_at') or _os.path.getmtime(STAGED_ONE))
         rows = [(r[:11] + (_aa,)) if (r[6] == ch and not r[11]) else r for r in rows]
