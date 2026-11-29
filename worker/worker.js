@@ -794,7 +794,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   for (const g of candIdx.slice(0, 300)) {
     const ci = Math.floor(g / 500);
     if (!chunks[ci]) {
-      if (fetches >= 8) break;
+      if (fetches >= 10) break;
       try { chunks[ci] = await snapGet('/t/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
       catch (e) { continue; }
     }
@@ -2376,7 +2376,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v20|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v21|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
