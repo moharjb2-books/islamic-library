@@ -148,6 +148,12 @@ for i in range(0, len(compact), CHUNK):
     with open(f'{OUT}/rows/c{i//CHUNK:03d}.json', 'w') as f:
         json.dump(compact[i:i+CHUNK], f, ensure_ascii=False, separators=(',', ':'))
     nchunks += 1
+    os.makedirs(f'{OUT}/t', exist_ok=True)
+    def _lite(x):
+        fn = x[2]
+        return [x[0], x[1], x[3], x[4], x[6], x[5], x[7], 0 if (fn == x[1] or fn == x[1] + '.' + x[4]) else fn]
+    with open(f'{OUT}/t/c{i//CHUNK:03d}.json', 'w') as f:
+        json.dump([_lite(x) for x in compact[i:i+CHUNK]], f, ensure_ascii=False, separators=(',', ':'))
 
 SPLIT = set()
 KIDS = {}
