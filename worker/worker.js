@@ -752,23 +752,32 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   // exactly in the index, their posting intersection is a dense, accurate candidate set.
   if (minScore < 0.8) {
     try {
-      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 2);
-      if (exactW.length === 2 && words.length >= 2) {
-        const lists = [];
-        for (const p of exactW) {
+      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 3);
+      if (exactW.length >= 2 && words.length >= 2) {
+        const loadList = async p => {
           const tk = [p.tokens[0]];
-          if (p.tokens[0].q >= 0.9 && p.tokens[1] && p.tokens[1].q >= 0.9) tk.push(p.tokens[1]);
+          if (p.tokens[0].q >= 0.9) for (const x of p.tokens.slice(1, 3)) if (x.q >= 0.9) tk.push(x);
           let merged = [];
           for (const x of tk) {
             const sh = await snapShard(await shardKey(x.t)).catch(() => null);
             if (sh && sh[x.t]) merged = merged.length ? merged.concat(sh[x.t]) : sh[x.t];
           }
           if (tk.length > 1) merged = Array.from(new Set(merged)).sort((a, b) => a - b);
-          lists.push(merged);
-        }
-        if (lists[0].length && lists[1].length) {
-          const set = new Set(lists[0]);
-          const both = lists[1].filter(g => set.has(g));
+          return merged;
+        };
+        const l0 = await loadList(exactW[0]);
+        const l1 = await loadList(exactW[1]);
+        if (l0.length && l1.length) {
+          const set = new Set(l0);
+          let both = l1.filter(g => set.has(g));
+          if (both.length > 100 && exactW[2]) {
+            const l2 = await loadList(exactW[2]);
+            if (l2.length) {
+              const s3 = new Set(l2);
+              const b3 = both.filter(g => s3.has(g));
+              if (b3.length) both = b3;
+            }
+          }
           if (both.length) {
             const m2 = await snapMeta().catch(() => null);
             let pref = both;
@@ -785,22 +794,20 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   for (const g of candIdx.slice(0, 300)) {
     const ci = Math.floor(g / 500);
     if (!chunks[ci]) {
-      if (fetches >= 12) break;
-      try { chunks[ci] = await snapGet('/rows/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
+      if (fetches >= 8) break;
+      try { chunks[ci] = await snapGet('/t/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
       catch (e) { continue; }
     }
     const r = chunks[ci][g % 500];
     if (!r) continue;
     const title = String(r[1] || '').trim();
-    if (!title || junkRow(snapRowFile(r))) continue;
-    const s = scoreRow(words, norm(title), norm(String(r[3] || '')));
+    if (!title || junkRow({ title, file_name: r[7] || title, ext: r[3], channel: r[4] })) continue;
+    const s = scoreRow(words, norm(title), norm(String(r[2] || '')));
     if (s.cover === 0) continue;
     if (minScore < 0.8) {
-      // fuzzy mode: whole-query closeness. Needs at least half the words matched
-      // and an average match quality of 0.5+ (so a nonsense query stays a miss).
       if (s.cover < Math.ceil(words.length / 3) || s.score + 0.3 < (words.length <= 2 ? 0.5 : words.length === 3 ? 0.4 : 0.3) * words.length) continue;
     } else if (s.score < minScore) continue;
-    scoredRows.push({ id: r[0], pretty: prettyTitle(title), row: withRow ? snapRowFile(r) : null, ...s });
+    scoredRows.push({ id: r[0], g, pretty: prettyTitle(title), row: withRow ? snapRowFile([r[0], r[1], r[7] || (r[1] + '.' + r[3]), r[2], r[3], r[5], r[4], r[6], 'https://t.me/' + r[4] + '/' + r[6], '', 'copy', 0]) : null, ...s });
   }
   return rankScored(scoredRows, limit, new Set());
 }
@@ -2369,7 +2376,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v18|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v20|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
