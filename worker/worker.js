@@ -307,13 +307,20 @@ function defer(ctx, p) {
 let SNAP_BASE = 'https://moharjb2-books.github.io/islamic-library/snapshot';
 let snapMetaCache = { at: 0, meta: null };
 
+// Snapshot files are immutable per build: once meta.generated_at is known, every
+// non-meta file is fetched under ?v=<generated_at> and edge-cached for a day, so a
+// new build never mixes with stale shards and warm requests skip the origin.
+let snapVer = '';
 async function snapGet(path) {
+  const versioned = snapVer && path !== '/meta.json' && path !== '/latest.json';
+  const url = SNAP_BASE + path + (versioned ? '?v=' + snapVer : '');
+  const opt = { cf: { cacheEverything: true, cacheTtl: versioned ? 86400 : 120 } };
   let r;
-  try { r = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } }); }
-  catch (e) { r = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } }); }
+  try { r = await fetch(url, opt); }
+  catch (e) { r = await fetch(url, opt); }
   if (!r.ok && r.status !== 404) {
     // one retry: Pages can hiccup right after a deploy
-    try { const r2 = await fetch(SNAP_BASE + path, { cf: { cacheEverything: true, cacheTtl: 300 } }); if (r2.ok) r = r2; } catch (e) {}
+    try { const r2 = await fetch(url, opt); if (r2.ok) r = r2; } catch (e) {}
   }
   if (!r.ok) {
     const err = new Error('snapshot ' + r.status + ' ' + path);
@@ -325,6 +332,7 @@ async function snapGet(path) {
 async function snapMeta() {
   if (snapMetaCache.meta && Date.now() - snapMetaCache.at < 300000) return snapMetaCache.meta;
   const meta = await snapGet('/meta.json');
+  if (meta && meta.generated_at) snapVer = String(meta.generated_at);
   snapMetaCache = { at: Date.now(), meta };
   return meta;
 }
@@ -2320,7 +2328,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v9|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v10|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -2360,7 +2368,7 @@ async function handleApi(env, request, path, ctx2) {
     const payload = { items: local.map(publicFile), hasMore, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
-      try { defer(ctx2, caches.default.put(ckey, new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=' + (sr.fuzzy ? 120 : 600) } }))); } catch (e) {}
+      try { defer(ctx2, caches.default.put(ckey, new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=' + (sr.fuzzy ? 300 : 1800) } }))); } catch (e) {}
     }
     return json(payload);
   }
