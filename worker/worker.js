@@ -533,7 +533,7 @@ async function snapSearch(q, ext, offset, limit, includeAudio) {
   }
   const hasMore = offset + limit < sortedAll.length;
   return { items: sortedAll.slice(offset, offset + limit), hasMore,
-           counts: { all: sortedAll.length, capped: pool.length >= POOL_MAX } };
+           counts: { all: sortedAll.length, capped: pool.length >= POOL_MAX }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
@@ -627,7 +627,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   let words = norm(q).split(/\s+/).filter(x => x.length >= 2).slice(0, 8).map(x => x.slice(0, 20));
   if (minScore < 0.8) {
     // fuzzy mode: drop filler words and bare numbers, they carry no title signal
-    words = words.filter(x => !STOP_Q.has(x) && !(x.length <= 4 && STOP_Q.has(x.replace(/[وي]$/, ''))) && !/^[\d٠-٩]+$/.test(x));
+    words = words.filter(x => !(x.length <= 3 && [...STOP_Q].some(s2 => s2.length <= 3 && (s2 === x || editDist(x, s2, 1) <= 1))) && !STOP_Q.has(x) && !(x.length <= 4 && STOP_Q.has(x.replace(/[وي]$/, ''))) && !/^[\d٠-٩]+$/.test(x));
   }
   if (!words.length) return [];
   // Per word: matched index tokens (exact/prefix/typo) with quality and size.
@@ -1451,7 +1451,7 @@ function titleKey(name) {
 // One row per book (largest copy wins), his channel first, clean display titles.
 // Sources removed at the owner's request: never shown, even if a stale row exists.
 const BLOCKED_CHANNELS = new Set(['storytelchat']);
-function polishLocal(items, mainChannel) {
+function polishLocal(items, mainChannel, keepOrder) {
   const seen = new Map();
   for (const f of items) {
     if (BLOCKED_CHANNELS.has(f.channel)) continue;
@@ -1462,6 +1462,7 @@ function polishLocal(items, mainChannel) {
     const prev = seen.get(k);
     if (!prev || (clean.size_bytes || 0) > (prev.size_bytes || 0)) seen.set(k, clean);
   }
+  if (keepOrder) return [...seen.values()];  // fuzzy results stay in closeness order
   const own = [], other = [];
   for (const f of seen.values()) (f.channel === mainChannel ? own : other).push(f);
   return own.concat(other);
@@ -1894,7 +1895,7 @@ async function handleUpdate(env, update, ctx2) {
       const audioAsked = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(text);
       let searchQ = text;
       let found = await searchFiles(env, searchQ, 'all', 0, perPage, audioAsked).catch(() => ({ items: [], hasMore: false }));
-      let local = polishLocal(found.items, env.MAIN_CHANNEL);
+      let local = polishLocal(found.items, env.MAIN_CHANNEL, found.fuzzy);
       // Nothing found: a short query is usually a typo'd title, so it keeps the
       // "هل تقصد" path. A phrase (4+ words) gets the smart retry with the words
       // that carry meaning, which is what he asked for.
@@ -2319,7 +2320,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v4|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v5|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -2342,7 +2343,7 @@ async function handleApi(env, request, path, ctx2) {
       kbSearch(env, usedQ, 3).catch(() => []),
     ]) : [[], [], []];
     const { items, hasMore } = sr;
-    const local = polishLocal(items, env.MAIN_CHANNEL).filter(f => !garbledTitle(f.title));
+    const local = polishLocal(items, env.MAIN_CHANNEL, sr.fuzzy).filter(f => !garbledTitle(f.title));
     if (q) {
       const u = await apiUser(env, request).catch(() => null);
       defer(ctx2, logSearch(env, u && u.id ? u.id : 0, usedQ, local.length));
