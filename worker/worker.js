@@ -683,7 +683,7 @@ function volSort(items) {
   // at 1 after the first set instead of interleaving as 1,1,2,2.
   const groups = new Map();
   items.forEach((f, i) => {
-    const v = volInfo(cleanTitle(f.file_name || f.title));
+    const v = volInfo(cleanTitle(f.title || f.file_name));
     const key = v.stem || ('#' + f.id);
     let g = groups.get(key);
     if (!g) { g = { first: i, list: [] }; groups.set(key, g); }
@@ -1776,6 +1776,27 @@ const ICON = {
 };
 
 // ---------- file delivery ----------
+// Result cards: one per row. A long title is cut by Telegram on the button, so
+// when any title is long the full names are listed, numbered, in the message
+// text and the buttons carry the same numbers.
+function cardList(items, nameOf) {
+  const meta = items.map(f => ({ f, t: String(nameOf(f) || '').replace(/\s+/g, ' ').trim() }));
+  const long = meta.some(m => m.t.length > 36);
+  const rows = meta.map((m, i) => {
+    const f = m.f;
+    const suffix = ` (${isAudioExt(f.ext) ? 'صوتي' : (f.ext || '').toUpperCase()} ${fmtSize(f.size_bytes)})`;
+    const label = long ? `${i + 1}. ${m.t.slice(0, 70)}${suffix}` : `📕 ${m.t.slice(0, 70)}${suffix}`;
+    if (f.file_id || f.delivery === 'copy') return [{ text: label, callback_data: 'dl:' + f.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
+    return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
+  });
+  let listText = '';
+  if (long) {
+    listText = meta.map((m, i) => `${i + 1}. ${m.t.slice(0, 150)}`).join('\n\n');
+    if (listText.length > 3800) listText = meta.map((m, i) => `${i + 1}. ${m.t.slice(0, 80)}`).join('\n');
+    listText = listText.slice(0, 3900);
+  }
+  return { rows, listText };
+}
 async function deliverFile(env, settings, chatId, file) {
   const protect = settings.protect_content === '1';
   if (file.file_id) {
@@ -2095,13 +2116,8 @@ async function handleUpdate(env, update, ctx2) {
         });
         return;
       }
-      const keyboard = local.map(f => {
-        const label = `📕 ${String(f.title).slice(0, 40)} (${isAudioExt(f.ext) ? 'صوتي' : (f.ext || '').toUpperCase()} ${fmtSize(f.size_bytes)})`;
-        if (f.file_id || f.delivery === 'copy') {
-          return [{ text: label, callback_data: 'dl:' + f.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
-        }
-        return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
-      });
+      const __cl = cardList(local, f => String(f.title));
+      const keyboard = __cl.rows;
       if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(found.next == null ? local.length : found.next, searchQ), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
       else for (const row of extRows(aj, ext, kbk)) keyboard.push(row);
       // Telegram rejects web_app buttons in groups (BUTTON_TYPE_INVALID):
@@ -2117,7 +2133,7 @@ async function handleUpdate(env, update, ctx2) {
         // ordered list: his channel, other channels, aljam3, ketabonline.
         // Cards only. The one exception: when the bot quietly searched a part
         // of the phrase instead, it says which words it used.
-        text: smartQ ? '🔍 ' + smartQ : '📚',
+        text: __cl.listText ? (smartQ ? '🔍 ' + smartQ + '\n\n' : '') + __cl.listText : (smartQ ? '🔍 ' + smartQ : '📚'),
         reply_markup: { inline_keyboard: keyboard },
       });
       if (msg.chat.type !== 'private' && sr && !sr.ok) {
@@ -2155,12 +2171,9 @@ async function handleUpdate(env, update, ctx2) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: 'لا توجد إضافات بعد. المكتبة قيد الفهرسة.' });
         return;
       }
-      const keyboard = items.map(f => {
-        const label = `📕 ${String(f.title).slice(0, 40)} (${isAudioExt(f.ext) ? 'صوتي' : (f.ext || '').toUpperCase()} ${fmtSize(f.size_bytes)})`;
-        if (f.file_id || f.delivery === 'copy') return [{ text: label, callback_data: 'dl:' + f.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
-        return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
-      });
-      await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 أحدث الإضافات:', reply_markup: { inline_keyboard: keyboard } });
+      const __cl = cardList(items, f => String(f.title));
+      const keyboard = __cl.rows;
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 أحدث الإضافات:' + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
       return;
     }
     if (data === 'favs') {
@@ -2176,12 +2189,9 @@ async function handleUpdate(env, update, ctx2) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفضلتك فارغة. أضف كتبًا إليها من صفحة البحث بالضغط على ☆.' });
         return;
       }
-      const keyboard = items.map(f => {
-        const label = `📕 ${(f.file_name || f.title).slice(0, 40)} (${isAudioExt(f.ext) ? 'صوتي' : (f.ext || '').toUpperCase()} ${fmtSize(f.size_bytes)})`;
-        if (f.file_id || f.delivery === 'copy') return [{ text: label, callback_data: 'dl:' + f.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
-        return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
-      });
-      await tg(env, 'sendMessage', { chat_id: chatId, text: '⭐ المفضلة:', reply_markup: { inline_keyboard: keyboard } });
+      const __cl = cardList(items, f => (f.title || f.file_name));
+      const keyboard = __cl.rows;
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '⭐ المفضلة:' + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
       return;
     }
     if (data.startsWith('bc_go:') || data.startsWith('bc_no:')) {
@@ -2250,16 +2260,13 @@ async function handleUpdate(env, update, ctx2) {
         });
         return;
       }
-      const keyboard = items.map(f => {
-        const label = `📕 ${(f.file_name || f.title).slice(0, 40)} (${isAudioExt(f.ext) ? 'صوتي' : (f.ext || '').toUpperCase()} ${fmtSize(f.size_bytes)})`;
-        if (f.file_id || f.delivery === 'copy') return [{ text: label, callback_data: 'dl:' + f.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
-        return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
-      });
+      const __cl = cardList(items, f => (f.title || f.file_name));
+      const keyboard = __cl.rows;
       if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(nextOff3 == null ? off + items.length : nextOff3, last.q), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
       else for (const row of extLastRows) keyboard.push(row);
       await tg(env, 'sendMessage', {
         chat_id: chatId,
-        text: '📚'
+        text: (__cl.listText || '📚')
           + (!hasMore && extLastRows.length ? '\n\n🌐 ودي نتائج من المواقع الخارجية:' : ''),
         reply_markup: { inline_keyboard: keyboard },
       });
@@ -2278,12 +2285,9 @@ async function handleUpdate(env, update, ctx2) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: `🔍 لم أجد نتائج مطابقة لـ«${q2}».\nجرّب اسمًا أقصر أو جزءًا من اسم الكتاب أو المؤلف.` });
         return;
       }
-      const keyboard = items.map(f2 => {
-        const label = `📕 ${(f2.file_name || f2.title).slice(0, 40)} (${isAudioExt(f2.ext) ? 'صوتي' : (f2.ext || '').toUpperCase()} ${fmtSize(f2.size_bytes)})`;
-        if (f2.file_id || f2.delivery === 'copy') return [{ text: label, callback_data: 'dl:' + f2.id }];
-        return [{ text: label, url: f2.link }];
-      });
-      await tg(env, 'sendMessage', { chat_id: chatId, text: `🔍 نتائج «${q2}»:`, reply_markup: { inline_keyboard: keyboard } });
+      const __cl = cardList(items, f2 => (f2.title || f2.file_name));
+      const keyboard = __cl.rows;
+      await tg(env, 'sendMessage', { chat_id: chatId, text: `🔍 نتائج «${q2}»:` + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
       return;
     }
     if (data.startsWith('dl:')) {

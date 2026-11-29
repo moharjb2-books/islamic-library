@@ -180,8 +180,8 @@ check('bot search returns snapshot results with D1 dead', Boolean(resMsg && JSON
   check('external titles are tag-stripped', !mk.includes('<mark>') && !mk.includes('<em>'), mk.slice(0, 200));
   const lbls = [...mk.matchAll(/"text":"([^"]+)"/g)].map(x => x[1]);
   check('has-results labels are clean (no underscores / raw extensions)', lbls.length > 0 && lbls.every(l => !/\.(pdf|epub|docx)/i.test(l) && !/\w_\w/.test(l)), JSON.stringify(lbls).slice(0, 300));
-  check('has-results reply is cards only (no header text at all)', tx === '📚', tx.slice(0, 200));
-  check('external rows look like channel rows (uniform 📕 labels)', lbls.filter(l => l.startsWith('📕')).length >= 4, JSON.stringify(lbls).slice(0, 300));
+  check('has-results reply: bare emoji, or the numbered full-title list when a title is long', tx === '📚' || /^1\. /.test(tx), tx.slice(0, 200));
+  check('external rows look like channel rows (uniform 📕 labels)', lbls.filter(l => l.startsWith('📕') || /^\d+\. /.test(l)).length >= 4, JSON.stringify(lbls).slice(0, 300));
 }
 // 2b. single-page search (few local matches, no عرض المزيد) -> external sites
 // appear right on that only page (they belong at the END of results)
@@ -509,7 +509,7 @@ for (const [p, b] of [
   check('paging: second page repeats none of the first page', ids2.every(id => !ids1.includes(id)), ids2.slice(0, 3).join(','));
   const more2 = flat2.find(b => (b.callback_data || '').startsWith('more:'));
   check('paging: next offset continues after page two', !more2 || offOf(more2.callback_data) === String(ids1.length + ids2.length), more2 && more2.callback_data);
-  check('paging: second page is cards only', (p2 && p2.body.text || '').startsWith('📚'), (p2 && p2.body.text || '').slice(0, 60));
+  check('paging: second page is cards only', /^(📚|1\. )/.test(p2 && p2.body.text || ''), (p2 && p2.body.text || '').slice(0, 60));
 }
 {
   // The query travels in the button itself, so paging survives an isolate
@@ -580,7 +580,7 @@ for (const [p, b] of [
   const b2 = tgCalls.filter(c => c.method === 'sendMessage' && c.body.chat_id === 555007).pop();
   const idsB = ((((b2 && b2.body.reply_markup) || {}).inline_keyboard) || []).flat().map(x => x.callback_data || '').filter(d => d.startsWith('dl:'));
   check('strip: "كتاب صحيح البخاري" gives the same cards as "صحيح البخاري"', idsA.length > 0 && idsA.join(',') === idsB.join(','), idsA.slice(0, 3).join(',') + ' vs ' + idsB.slice(0, 3).join(','));
-  check('strip: reply stays cards only', (a && a.body.text) === '📚', (a && a.body.text || '').slice(0, 40));
+  check('strip: reply stays cards only', ((a && a.body.text) === '📚' || /^1\. /.test(a && a.body.text || '')), (a && a.body.text || '').slice(0, 40));
 }
 {
   const { status, j } = await apiGet('/api/search?q=' + encodeURIComponent('كتاب صحيح البخاري'));
@@ -613,7 +613,7 @@ for (const [p, b] of [
   await new Promise(r => setTimeout(r, 500));
   const m = tgCalls.filter(c => c.method === 'sendMessage' && c.body.chat_id === 555008).pop();
   const ids = ((((m && m.body.reply_markup) || {}).inline_keyboard) || []).flat().map(b => b.callback_data || '').filter(d => d.startsWith('dl:'));
-  check('bot: «كتاب صفوه الصفوه» finds صفوة الصفوة', ids.length > 0 && (m.body.text === '📚'), JSON.stringify(m && m.body).slice(0, 200));
+  check('bot: «كتاب صفوه الصفوه» finds صفوة الصفوة', ids.length > 0 && (m.body.text === '📚' || /^1\. /.test(m.body.text)), JSON.stringify(m && m.body).slice(0, 200));
 }
 
 
