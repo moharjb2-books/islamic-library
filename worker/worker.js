@@ -314,14 +314,32 @@ let snapVer = '';
 // In-isolate memo of parsed snapshot files (and in-flight fetches): every fetch() counts
 // against the free plan's 50-subrequest limit, so a repeated or concurrent file costs nothing.
 const snapMemo = new Map();
-globalThis.__snapMemoClear = () => { snapMemo.clear(); snapChunkCache.clear(); };
+globalThis.__snapMemoClear = () => { snapMemo.clear(); snapMemoSize.clear(); snapMemoBytes = 0; snapChunkCache.clear(); };
+// Memory guard: the free plan kills an isolate (error 1102) at 128 MB, and parsed
+// JSON is several times its text size. Keep the memo small and byte-budgeted.
+let snapMemoBytes = 0;
+const snapObjBytes = new WeakMap();
+const snapMemoSize = new Map();
+function snapMemoDrop(k) {
+  snapMemo.delete(k);
+  snapMemoBytes -= snapMemoSize.get(k) || 0;
+  snapMemoSize.delete(k);
+}
 function snapGet(path) {
   const k = (snapVer && path !== '/meta.json' && path !== '/latest.json' ? snapVer : '') + path;
   if (snapMemo.has(k)) return snapMemo.get(k);
   const p = snapGetRaw(path);
-  if (snapMemo.size >= 70) snapMemo.delete(snapMemo.keys().next().value);
   snapMemo.set(k, p);
-  p.catch(() => { if (snapMemo.get(k) === p) snapMemo.delete(k); });
+  p.then(v => {
+    const n = (v && typeof v === 'object' && snapObjBytes.get(v)) || 0;
+    if (!snapMemo.has(k)) return;
+    snapMemoSize.set(k, n); snapMemoBytes += n;
+    while ((snapMemoBytes > 10000000 || snapMemo.size > 70) && snapMemo.size > 1) {
+      const first = snapMemo.keys().next().value;
+      if (first === k) break;
+      snapMemoDrop(first);
+    }
+  }, () => { if (snapMemo.get(k) === p) snapMemoDrop(k); });
   return p;
 }
 async function snapGetRaw(path) {
@@ -340,7 +358,9 @@ async function snapGetRaw(path) {
     err.status = r.status;
     throw err;
   }
-  return r.json();
+  const obj = await r.json();
+  if (obj && typeof obj === 'object') snapObjBytes.set(obj, Number(r.headers.get('content-length')) || 100000);
+  return obj;
 }
 async function snapMeta() {
   if (snapMetaCache.meta && Date.now() - snapMetaCache.at < 300000) return snapMetaCache.meta;
@@ -372,7 +392,7 @@ async function snapChunk(ci) {
   const key = String(ci);
   if (snapChunkCache.has(key)) return snapChunkCache.get(key);
   const rows = await snapGet('/rows/c' + key.padStart(3, '0') + '.json');
-  if (snapChunkCache.size > 60) snapChunkCache.clear();
+  if (snapChunkCache.size > 8) snapChunkCache.clear();
   snapChunkCache.set(key, rows);
   return rows;
 }
@@ -2376,7 +2396,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v23|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v25|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
