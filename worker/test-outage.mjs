@@ -345,6 +345,8 @@ let j = await apiSearch('ابن كثيرر');
 check("'ابن كثيرر' suggests ابن كثير books first", Boolean(((j.items && j.items[0]) || (j.suggestions && j.suggestions[0])) && ((j.items && j.items[0]) || j.suggestions[0]).title.includes('ابن كثير')), JSON.stringify(j.suggestions || j.items && j.items.slice(0,2)));
 j = await apiSearch('التنبيوات السنيوية');
 check("'التنبيوات السنيوية' finds التنبيهات السنية in top 3", ((j.items || []).slice(0, 3)).some(x => /التنبيهات السنية/.test(x.title)), JSON.stringify((j.items || []).slice(0, 3).map(x => x.title)));
+j = await apiSearch('اليوقوت النفوس');
+check("'اليوقوت النفوس' finds الياقوت النفيس in top 3", ((j.items || []).slice(0, 3)).some(x => /الياقوت النفيس/.test(x.title)), JSON.stringify((j.items || []).slice(0, 3).map(x => x.title)));
 j = await apiSearch('تفسير ابن كثيرر');
 check("'تفسير ابن كثيرر' top suggestion is تفسير ابن كثير", Boolean(((j.items && j.items[0]) || (j.suggestions && j.suggestions[0])) && /تفسير ابن كثير/.test(((j.items && j.items[0]) || j.suggestions[0]).title)), JSON.stringify(j.suggestions));
 j = await apiSearch('صحيح البخارى');
@@ -448,7 +450,7 @@ for (const [p, b] of [
   await new Promise(r => setTimeout(r, 400));
   const m = tgCalls.find(c => c.method === 'sendMessage' && c.body.chat_id === 12345);
   const mk = m ? JSON.stringify(m.body.reply_markup || {}) : '';
-  check('not-found still answers: suggestions + Sunni library search links', Boolean(m) && (m.body.text || '').includes('لم أجد') && mk.includes('shamela.ws/search?q=') && mk.includes('waqfeya.net/search?q=') && mk.includes('dorar.net/site/search?skeys=') && mk.includes('islamhouse.com/ar/search/'), JSON.stringify(m && m.body).slice(0, 300));
+  check('not-found still answers (no generic site buttons, no aljam3 sentence)', Boolean(m) && (m.body.text || '').includes('لم أجد') && !mk.includes('shamela.ws/search') && !mk.includes('dorar.net/site/search') && !(m.body.text || '').includes('aljam3'), JSON.stringify(m && m.body).slice(0, 300));
   check('not-found drops weak/irrelevant external hits entirely', !mk.includes('hf.co/') && !mk.includes('/download/') && !mk.includes('ketabonline.com/ar/books') && !mk.includes('/details/'), mk.slice(0, 300));
 }
 

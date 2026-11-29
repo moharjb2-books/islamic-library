@@ -659,7 +659,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
         const d = editDist(w, k, 2);
         q = d === 1 ? 0.6 : d === 2 ? 0.4 : 0;
         if (q === 0 && minScore < 0.8 && w.length >= 3 && phon(w) === phon(k)) q = 0.6;
-        if (q === 0 && minScore < 0.8 && w.length >= 4 && skel(w) === skel(k)) q = 0.65;
+        if (minScore < 0.8 && w.length >= 4 && q < 0.65 && skel(w) === skel(k)) q = 0.65;
       }
       if (q > 0) tokens.push({ t: k, q, n: shard[k].length });
     }
@@ -670,7 +670,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
         if (sk.length >= 3) {
           const sm = await snapGet('/skel/' + encodeURIComponent(sk.slice(0, 3)) + '.json');
           for (const [t2, n2] of (sm[sk] || [])) {
-            if (!tokens.some(x => x.t === t2)) tokens.push({ t: t2, q: t2 === w ? 1 : 0.66, n: n2 });
+            if (!tokens.some(x => x.t === t2)) tokens.push({ t: t2, q: t2 === w ? 1 : (t2.startsWith('ال') === w.startsWith('ال') ? 0.66 : 0.5), n: n2 });
           }
         }
       } catch (e) {}
@@ -1923,7 +1923,7 @@ async function handleUpdate(env, update, ctx2) {
         const sug = await suggestTitles(env, text, 3).catch(() => []);
         const kb = (sug || []).filter(g => g && g.title && g.id).map(g => [{ text: `🔎 ${String(g.title).slice(0, 45)}`, callback_data: 'sq:' + g.id, style: 'primary', icon_custom_emoji_id: ICON.search }]);
         for (const row of extRows(aj, ext, kbk)) kb.push(row);
-        for (const row of extLibRows(text)) kb.push(row);
+        // generic site buttons (الشاملة/الوقفية/إسلام هاوس/الدرر السنية) removed at the owner's request; restore: for (const row of extLibRows(text)) kb.push(row);
         await tg(env, 'sendMessage', {
           chat_id: chatId,
           message_thread_id: msg.__threadId,
@@ -2319,7 +2319,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v3|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v4|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
