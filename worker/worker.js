@@ -678,14 +678,23 @@ function volSort(items) {
     ((a.part === null ? 0 : a.part) - (b.part === null ? 0 : b.part)) || (a.i - b.i);
   const out = [];
   for (const g of [...groups.values()].sort((a, b) => a.first - b.first)) {
-    const sets = [];
-    for (const m of g.list) {   // pool order
-      const slot = (m.vol === null ? 'n' : m.vol + ':' + (m.part || 0));
-      let s2 = sets.find(x => !x.used.has(slot));
-      if (!s2) { s2 = { used: new Set(), list: [] }; sets.push(s2); }
-      s2.used.add(slot); s2.list.push(m);
+    // Channel order = first appearance in the pool (first-added channel first).
+    const byCh = new Map();
+    for (const m of g.list) {
+      const ck = String(m.f.channel || '');
+      if (!byCh.has(ck)) byCh.set(ck, []);
+      byCh.get(ck).push(m);
     }
-    for (const s2 of sets) { s2.list.sort(cmp); for (const m of s2.list) out.push(m.f); }
+    for (const list of byCh.values()) {
+      const sets = [];
+      for (const m of list) {   // pool order
+        const slot = (m.vol === null ? 'n' : m.vol + ':' + (m.part || 0));
+        let s2 = sets.find(x => !x.used.has(slot));
+        if (!s2) { s2 = { used: new Set(), list: [] }; sets.push(s2); }
+        s2.used.add(slot); s2.list.push(m);
+      }
+      for (const s2 of sets) { s2.list.sort(cmp); for (const m of s2.list) out.push(m.f); }
+    }
   }
   return out;
 }
@@ -2431,7 +2440,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v32|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v33|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
