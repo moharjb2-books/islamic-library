@@ -710,26 +710,23 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   // exactly in the index, their posting intersection is a dense, accurate candidate set.
   if (minScore < 0.8) {
     try {
-      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 3);
-      if (exactW.length >= 2 && words.length >= 3) {
+      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 2);
+      if (exactW.length === 2 && words.length >= 3) {
         const lists = [];
         for (const p of exactW) {
           const sh = await snapShard(await shardKey(p.tokens[0].t)).catch(() => null);
           lists.push(sh && sh[p.tokens[0].t] ? sh[p.tokens[0].t] : []);
         }
-        // the rarest exact word may itself be the typo (a real but wrong word), so also
-        // intersect the other pair
-        const pairs = exactW.length >= 3 ? [[0, 1], [1, 2]] : [[0, 1]];
-        const m2 = await snapMeta().catch(() => null);
-        const add = [];
-        for (const [x, y] of pairs) {
-          if (!lists[x].length || !lists[y].length) continue;
-          const set = new Set(lists[x]);
-          let both = lists[y].filter(g => set.has(g));
-          if (m2 && m2.forced_lo != null) both = both.filter(g => g >= m2.forced_lo && g <= m2.forced_hi).concat(both.filter(g => g < m2.forced_lo || g > m2.forced_hi));
-          for (const g of both.slice(0, 100)) add.push(g);
+        if (lists[0].length && lists[1].length) {
+          const set = new Set(lists[0]);
+          const both = lists[1].filter(g => set.has(g));
+          if (both.length) {
+            const m2 = await snapMeta().catch(() => null);
+            let pref = both;
+            if (m2 && m2.forced_lo != null) pref = both.filter(g => g >= m2.forced_lo && g <= m2.forced_hi).concat(both.filter(g => g < m2.forced_lo || g > m2.forced_hi));
+            candIdx.unshift(...pref.slice(0, 150));
+          }
         }
-        candIdx.unshift(...add);
       }
     } catch (e) {}
   }
