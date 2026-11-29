@@ -644,15 +644,25 @@ async function snapGetFileById(id) {
   const r = chunk[g % 500];
   return r ? snapRowFile(r) : null;
 }
+let altSplitSet = null;
+async function snapAltKey(w) {
+  if (!altSplitSet) {
+    try { altSplitSet = new Set(await snapGet('/alt_split.json')); } catch (e) { return null; }
+  }
+  let n = w.startsWith('ال') ? 4 : 3;
+  while (n < 9 && n < w.length && altSplitSet.has(w.slice(0, n))) n++;
+  try { return await snapGet('/alt/' + encodeURIComponent(w.slice(0, n)) + '.json'); } catch (e) { return null; }
+}
 async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   let words = norm(q).split(/\s+/).filter(x => x.length >= 2).slice(0, 8).map(x => x.slice(0, 20));
   if (minScore < 0.8) {
     // fuzzy mode: drop filler words and bare numbers, they carry no title signal
-    words = words.filter(x => !(x.length <= 3 && [...STOP_Q].some(s2 => s2.length <= 3 && (s2 === x || editDist(x, s2, 1) <= 1))) && !STOP_Q.has(x) && !(x.length <= 4 && STOP_Q.has(x.replace(/[وي]$/, ''))) && !/^[\d٠-٩]+$/.test(x));
+    words = words.filter(x => !(x.length <= 3 && [...STOP_Q].some(s2 => s2.length <= 3 && (s2 === x || (s2.length <= 2 && editDist(x, s2, 1) <= 1)))) && !STOP_Q.has(x) && !(x.length <= 4 && STOP_Q.has(x.replace(/[وي]$/, ''))) && !/^[\d٠-٩]+$/.test(x));
   }
   if (!words.length) return [];
   // Per word: matched index tokens (exact/prefix/typo) with quality and size.
   const perWord = [];
+  let altBudget = 5;
   for (const w of words) {
     let shard = {};
     const prefs = new Set([await shardKey(w)]);
@@ -696,6 +706,17 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
         }
       } catch (e) {}
     }
+    if (minScore < 0.8 && w.length >= 4) {
+      // build-time typo table (scripts/build_alts.py): typo form -> real words, one direct lookup
+      try {
+        const ex = tokens.find(x => x.t === w);
+        if ((!ex || ex.n < 3000) && altBudget-- > 0) {
+          const as = await snapAltKey(w);
+          const hit = as && as[w];
+          if (hit) for (const [t2, n2] of hit) { const e2 = tokens.find(x => x.t === t2); if (e2) e2.q = Math.max(e2.q, 0.93); else tokens.push({ t: t2, q: 0.93, n: n2 }); }
+        }
+      } catch (e) {}
+    }
     tokens.sort((a, b) => b.q - a.q || b.n - a.n);
     perWord.push({ w, tokens: tokens.slice(0, 5) });
   }
@@ -732,11 +753,18 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   if (minScore < 0.8) {
     try {
       const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 2);
-      if (exactW.length === 2 && words.length >= 3) {
+      if (exactW.length === 2 && words.length >= 2) {
         const lists = [];
         for (const p of exactW) {
-          const sh = await snapShard(await shardKey(p.tokens[0].t)).catch(() => null);
-          lists.push(sh && sh[p.tokens[0].t] ? sh[p.tokens[0].t] : []);
+          const tk = [p.tokens[0]];
+          if (p.tokens[0].q >= 0.9 && p.tokens[1] && p.tokens[1].q >= 0.9) tk.push(p.tokens[1]);
+          let merged = [];
+          for (const x of tk) {
+            const sh = await snapShard(await shardKey(x.t)).catch(() => null);
+            if (sh && sh[x.t]) merged = merged.length ? merged.concat(sh[x.t]) : sh[x.t];
+          }
+          if (tk.length > 1) merged = Array.from(new Set(merged)).sort((a, b) => a - b);
+          lists.push(merged);
         }
         if (lists[0].length && lists[1].length) {
           const set = new Set(lists[0]);
@@ -2341,7 +2369,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v15|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v16|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
