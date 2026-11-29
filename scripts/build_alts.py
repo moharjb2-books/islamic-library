@@ -45,7 +45,7 @@ out = {}
 for v, lst in tab.items():
     lst.sort(reverse=True)
     top = lst[0][0]
-    if v in ar and ar[v] * 4 > top: continue
+    if v in ar and ar[v] * 1.5 > top: continue
     out[v] = [[w, n] for n, w in lst[:3]]
 print('tokens', len(ar), 'typos', len(out))
 def base(t): return 4 if t.startswith('ال') else 3
