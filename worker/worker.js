@@ -731,31 +731,23 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   // exactly in the index, their posting intersection is a dense, accurate candidate set.
   if (minScore < 0.8) {
     try {
-      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n <= 20000).slice(0, 3);
-      if (exactW.length >= 2 && words.length >= 3) {
+      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 2);
+      if (exactW.length === 2 && words.length >= 3) {
         const lists = [];
         for (const p of exactW) {
           const sh = await snapShard(await shardKey(p.tokens[0].t)).catch(() => null);
           lists.push(sh && sh[p.tokens[0].t] ? sh[p.tokens[0].t] : []);
         }
-        // the rarest exact word may itself be the typo (a real but wrong word): also
-        // intersect the other pair. Postings are ascending, so a linear merge is cheap.
-        const pairs = exactW.length >= 3 ? [[0, 1], [1, 2]] : [[0, 1]];
-        const m2 = await snapMeta().catch(() => null);
-        const add = [];
-        for (const [x, y] of pairs) {
-          const A = lists[x], B = lists[y];
-          let i = 0, j = 0;
-          const both = [];
-          while (i < A.length && j < B.length) {
-            if (A[i] === B[j]) { both.push(A[i]); i++; j++; }
-            else if (A[i] < B[j]) i++; else j++;
+        if (lists[0].length && lists[1].length) {
+          const set = new Set(lists[0]);
+          const both = lists[1].filter(g => set.has(g));
+          if (both.length) {
+            const m2 = await snapMeta().catch(() => null);
+            let pref = both;
+            if (m2 && m2.forced_lo != null) pref = both.filter(g => g >= m2.forced_lo && g <= m2.forced_hi).concat(both.filter(g => g < m2.forced_lo || g > m2.forced_hi));
+            candIdx.unshift(...pref.slice(0, 150));
           }
-          let pref = both;
-          if (m2 && m2.forced_lo != null) pref = both.filter(g => g >= m2.forced_lo && g <= m2.forced_hi).concat(both.filter(g => g < m2.forced_lo || g > m2.forced_hi));
-          for (const g of pref.slice(-80)) add.push(g);
         }
-        candIdx.unshift(...add);
       }
     } catch (e) {}
   }
@@ -2349,7 +2341,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v12|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v13|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
