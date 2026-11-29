@@ -177,6 +177,24 @@ idx = _base
 for k, shard in idx.items():
     write_shard(k, shard)
 
+# Skeleton index: vowel-letter typos in the MIDDLE of a word ("اليوقوت" for "الياقوت") land in a
+# different prefix shard, so map each token's consonant skeleton to its tokens (with counts).
+_sh.rmtree(OUT + '/skel', ignore_errors=True)
+os.makedirs(OUT + '/skel', exist_ok=True)
+def skel2(w):
+    if w.startswith('\u0627\u0644') and len(w) >= 5: w = w[2:]
+    return w if len(w) < 4 else w[0] + re.sub('[\u0627\u0648\u064a\u0647\u0649\u0621]', '', w[1:])
+_sk = {}
+for _k, _shard in idx.items():
+    for _t, _l in _shard.items():
+        if len(_t) < 4: continue
+        _s = skel2(_t)
+        if len(_s) < 3: continue
+        _sk.setdefault(_s[:3], {}).setdefault(_s, []).append([_t, len(_l)])
+for _k, _m in _sk.items():
+    for _s in _m: _m[_s] = sorted(_m[_s], key=lambda x: -x[1])[:10]
+    json.dump(_m, open(f'{OUT}/skel/{_k}.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+
 for k, lst in byid.items():
     lst.sort()
     with open(f'{OUT}/byid/b{k}.json', 'w') as f:
