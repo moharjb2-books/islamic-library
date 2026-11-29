@@ -625,7 +625,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   let words = norm(q).split(/\s+/).filter(x => x.length >= 2).slice(0, 8).map(x => x.slice(0, 20));
   if (minScore < 0.8) {
     // fuzzy mode: drop filler words and bare numbers, they carry no title signal
-    words = words.filter(x => !STOP_Q.has(x) && !/^[\d٠-٩]+$/.test(x));
+    words = words.filter(x => !STOP_Q.has(x) && !(x.length <= 4 && STOP_Q.has(x.replace(/[وي]$/, ''))) && !/^[\d٠-٩]+$/.test(x));
   }
   if (!words.length) return [];
   // Per word: matched index tokens (exact/prefix/typo) with quality and size.
