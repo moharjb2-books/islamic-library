@@ -352,11 +352,11 @@ async function loadMore() {
   state.loadingMore = true;
   const btn = document.getElementById('moreBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'جارٍ التحميل...'; }
-  const r = await api(`/api/search?q=${encodeURIComponent(state.q)}&ext=${state.ext}&off=${state.items.length}`);
+  const r = await api(`/api/search?q=${encodeURIComponent(state.q)}&ext=${state.ext}&off=${state.next != null ? state.next : state.items.length}`);
   state.loadingMore = false;
   if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'عرض المزيد ⬇'; } return toast(r.message || 'تعذّر التحميل'); }
   state.items = state.items.concat(r.items || []);
-  state.hasMore = r.hasMore;
+  state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null;
   state.external = r.external || null;
   if (document.getElementById('results')) updateSearchResults(); else render();
 }
@@ -367,7 +367,7 @@ async function doSearch() {
   if (document.getElementById('results')) updateSearchResults(); else render();
   const r = await api(`/api/search?q=${encodeURIComponent(q)}&ext=${state.ext}`);
   if (q !== state.q) return;
-  state.items = r.items || []; state.hasMore = r.hasMore; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null;
+  state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null;
   state.loading = false;
   if (document.getElementById('results')) updateSearchResults(); else render();
 }
@@ -492,7 +492,7 @@ function resultsHtml() {
 function countText() {
   const c = state.counts || {};
   const n = (c.all || 0).toLocaleString('ar-EG');
-  if (c.capped) return `أفضل ${n} نتيجة من نتائج أكثر`;
+  if (c.capped) return `وجدنا نحو ${(c.total || c.all || 0).toLocaleString('ar-EG')} نتيجة، اضغط عرض المزيد لباقيها`;
   return `وجدنا ${n} نتيجة مطابقة لبحثك`;
 }
 

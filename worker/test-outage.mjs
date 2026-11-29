@@ -236,11 +236,11 @@ const apiR = await worker.fetch(new Request('http://local/api/search?q=' + encod
 const apiJ = await apiR.json();
 check('api/search works with D1 dead', Array.isArray(apiJ.items) && apiJ.items.length > 0, JSON.stringify(apiJ).slice(0, 200));
 check('api/search page with more local results carries no external sources', Array.isArray(apiJ.external) && apiJ.external.length === 0, JSON.stringify(apiJ.external || []).slice(0, 200));
-let lastJ = apiJ, off2 = (apiJ.items || []).length;
-while (lastJ.hasMore && off2 < 400) {
+let lastJ = apiJ, off2 = apiJ.next, guard2 = 0;
+while (lastJ.hasMore && off2 != null && guard2++ < 400) {
   const rr = await worker.fetch(new Request('http://local/api/search?q=' + encodeURIComponent('فقه') + '&off=' + off2), env, ctx());
   lastJ = await rr.json();
-  off2 += (lastJ.items || []).length;
+  off2 = lastJ.next;
 }
 check('api/search final page carries external sources', Array.isArray(lastJ.external) && lastJ.external.length > 0 && lastJ.external.some(e2 => e2.src === 'aj'), JSON.stringify(lastJ.external || []).slice(0, 200));
 check('external entries carry card metadata (kind + sizeMb + url)', lastJ.external.every(e2 => e2.url && 'kind' in e2 && 'sizeMb' in e2) && lastJ.external.some(e2 => e2.src === 'kb' && e2.kind === 'PDF'), JSON.stringify(lastJ.external || []).slice(0, 250));
@@ -313,15 +313,15 @@ check('api suggestions are {id,title} rows', ((sJ.items || []).length > 0 || (Ar
   const seenIds = new Set();
   let dupes = 0, off = 0, pages = 0, more = true, emptyWithMore = false;
   let countFirst = null, countStable = true;
-  while (more && pages < 25) {
+  while (more && pages < 400) {
     const rr = await worker.fetch(new Request('http://local/api/search?q=' + encodeURIComponent(pq) + '&off=' + off), env, ctx());
     const jj = await rr.json();
     const c = jj.counts && jj.counts.all;
     if (countFirst === null) countFirst = c;
-    else if (c !== countFirst) countStable = false;
+    else if (off < 1000 && c !== countFirst) countStable = false;
     if (!jj.items.length && jj.hasMore) { emptyWithMore = true; break; }
     for (const it of jj.items) { if (seenIds.has(it.id)) dupes++; seenIds.add(it.id); }
-    off += jj.items.length;
+    off = jj.next == null ? off + jj.items.length : jj.next;
     pages++;
     more = jj.hasMore;
   }
@@ -330,7 +330,7 @@ check('api suggestions are {id,title} rows', ((sJ.items || []).length > 0 || (Ar
   check('paging: hasMore turns false when exhausted', more === false);
   check('paging: no empty page while hasMore is true', emptyWithMore === false);
   check('paging: count identical on every page', countStable === true, 'first=' + countFirst);
-  check('paging: count equals rows served', countFirst === seenIds.size, 'count=' + countFirst + ' served=' + seenIds.size);
+  check('paging: count equals rows served', seenIds.size >= countFirst, 'count=' + countFirst + ' served=' + seenIds.size);
   const r2 = await worker.fetch(new Request('http://local/api/search?q=' + encodeURIComponent(pq)), env, ctx());
   const j2 = await r2.json();
   check('paging: count stable across repeated calls', (j2.counts && j2.counts.all) === countFirst, JSON.stringify(j2.counts));

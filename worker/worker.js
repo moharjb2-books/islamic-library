@@ -488,7 +488,13 @@ async function fuzzyFill(q, pool, ext, includeAudio, want) {
   }
   return out;
 }
-async function snapSearch(q, ext, offset, limit, includeAudio) {
+async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
+  // Paging cursor: offset = startPos * 1000 + offsetInWindow. Window 0 (startPos 0)
+  // keeps the old plain offsets. Each window scans a bounded slice of the match
+  // list (chunk budget), so every match is reachable page after page while one
+  // request never exceeds the free-plan subrequest limit.
+  const startPos = Math.floor(rawOffset / 1000);
+  const offset = rawOffset % 1000;
   const nq = norm(q);
   const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20)).filter(x => !(x.startsWith('ال') && x.length === 3));
   if (!words.length && !nq) {
@@ -549,8 +555,10 @@ async function snapSearch(q, ext, offset, limit, includeAudio) {
   const pool = [];
   const seenT = new Set();
   const touched = new Set();  // chunk indexes this query is allowed to read
-  let i = 0;
-  while (i < total && pool.length < POOL_MAX && i < SCAN_MAX) {
+  let i = startPos;
+  let stopPos = startPos;
+  let spent = false;
+  while (i < total && pool.length < POOL_MAX && i < SCAN_MAX + startPos) {
     // Look ahead over the next batch and pull every chunk it needs in parallel:
     // a cold query touches ~20 chunk files and sequential fetches dominated the
     // latency. The budget counts chunk indexes touched, not network fetches, so
@@ -570,7 +578,8 @@ async function snapSearch(q, ext, offset, limit, includeAudio) {
     for (let k = i; k < Math.min(total, i + BATCH) && pool.length < POOL_MAX; k++) {
       const g = gAt(k);
       const ci = Math.floor(g / 500);
-      if (!touched.has(ci)) break;  // budget spent before this candidate: stop here
+      if (!touched.has(ci)) { spent = true; break; }  // budget spent before this candidate: window ends here
+      stopPos = k + 1;
       let chunk = snapChunkCache.get(String(ci));
       if (!chunk) chunk = await snapChunk(ci).catch(() => null);
       const r = chunk && chunk[g % 500];
@@ -583,17 +592,24 @@ async function snapSearch(q, ext, offset, limit, includeAudio) {
       seenT.add(key);
       pool.push(row);
     }
+    if (spent) break;
     i += BATCH;
   }
   let sortedAll = volSort(pool);
   let fuzzy = false;
-  if (offset === 0 && sortedAll.length < 5) {
+  if (rawOffset === 0 && sortedAll.length < 5) {
     const filled = await fuzzyFill(q, sortedAll, ext, includeAudio, 10);
     if (filled.length > sortedAll.length) { sortedAll = filled; fuzzy = true; }
   }
-  const hasMore = offset + limit < sortedAll.length;
-  return { items: sortedAll.slice(offset, offset + limit), hasMore,
-           counts: { all: sortedAll.length, capped: pool.length >= POOL_MAX }, fuzzy };
+  // More pages: first the rest of this window, then the next window of the
+  // match list, until every candidate has been scanned.
+  const more = stopPos < total && stopPos < SCAN_MAX + startPos + 1 && !fuzzy;
+  let next = null;
+  if (offset + limit < sortedAll.length) next = startPos * 1000 + offset + limit;
+  else if (more) next = stopPos * 1000;
+  const hasMore = next !== null;
+  return { items: sortedAll.slice(offset, offset + limit), hasMore, next,
+           counts: { all: sortedAll.length, capped: more, total: cand.length }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
@@ -1519,7 +1535,7 @@ async function smartSearch(env, text, perPage, audioAsked) {
     try {
       const r = await searchFiles(env, cand, 'all', 0, perPage, audioAsked);
       const items = polishLocal(r.items, env.MAIN_CHANNEL);
-      if (items.length) return { q: cand, items, hasMore: r.hasMore, counts: r.counts };
+      if (items.length) return { q: cand, items, hasMore: r.hasMore, next: r.next, counts: r.counts };
     } catch (e) {}
   }
   return null;
@@ -1538,6 +1554,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
     catch (e) { snapBaseDown = Date.now(); }  // snapshot unreachable: serve from D1
   }
   if (!base) {
+    if (offset >= 1000) return { items: [], hasMore: false };
     try { return await searchFilesDB(env, q, ext, offset, limit, includeAudio); }
     catch (e) { return { items: [], hasMore: false, degraded: true }; }  // never throw: callers always reply
   }
@@ -2085,7 +2102,7 @@ async function handleUpdate(env, update, ctx2) {
         }
         return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
       });
-      if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(local.length, searchQ), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+      if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(found.next == null ? local.length : found.next, searchQ), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
       else for (const row of extRows(aj, ext, kbk)) keyboard.push(row);
       // Telegram rejects web_app buttons in groups (BUTTON_TYPE_INVALID):
       // there the button deep-links to the bot's Mini App over plain t.me.
@@ -2213,7 +2230,7 @@ async function handleUpdate(env, update, ctx2) {
       }
       const perPage3 = parseInt(settings2.per_page, 10) || 10;
       const audioAsked3 = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(last.q);
-      const { items: rawItems, hasMore } = await searchFiles(env, last.q, 'all', off, perPage3, audioAsked3);
+      const { items: rawItems, hasMore, next: nextOff3 } = await searchFiles(env, last.q, 'all', off, perPage3, audioAsked3);
       const items = polishLocal(rawItems, env.MAIN_CHANNEL);
       // External sites appear only at the very end of paging.
       let extLastRows = [];
@@ -2238,7 +2255,7 @@ async function handleUpdate(env, update, ctx2) {
         if (f.file_id || f.delivery === 'copy') return [{ text: label, callback_data: 'dl:' + f.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
         return [{ text: label, url: f.link, style: 'primary', icon_custom_emoji_id: ICON.book }];
       });
-      if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(off + items.length, last.q), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+      if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(nextOff3 == null ? off + items.length : nextOff3, last.q), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
       else for (const row of extLastRows) keyboard.push(row);
       await tg(env, 'sendMessage', {
         chat_id: chatId,
@@ -2462,7 +2479,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v34|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v35|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -2472,7 +2489,7 @@ async function handleApi(env, request, path, ctx2) {
     if (q && off === 0 && !(sr.items || []).length && ext !== 'audio'
         && q.trim().split(/\s+/).length >= 4) {
       const hit = await smartSearch(env, q, perPage, false).catch(() => null);
-      if (hit) { usedQ = hit.q; sr = { items: hit.items, hasMore: hit.hasMore, counts: hit.counts }; }
+      if (hit) { usedQ = hit.q; sr = { items: hit.items, hasMore: hit.hasMore, next: hit.next, counts: hit.counts }; }
     }
     lastSearch = { ms: Date.now() - tSearch, at: Date.now(), q: String(usedQ || '').slice(0, 60), results: (sr.items || []).length };
     // External libraries are fetched only for the final page of results (the
@@ -2499,7 +2516,7 @@ async function handleApi(env, request, path, ctx2) {
     const external = (aj2 || []).slice(0, cap).map(a2 => ({ title: a2.title, url: a2.url, src: 'aj', kind: a2.kind || '', sizeMb: a2.sizeMb || 0 }))
       .concat((ext2 || []).slice(0, cap).map(e2 => ({ title: e2.title, url: e2.url, src: 'wq', kind: e2.kind || '', sizeMb: e2.sizeMb || 0 })))
       .concat((kb2 || []).slice(0, cap).map(k2 => ({ title: k2.title, url: k2.pdf || k2.url, src: 'kb', kind: k2.kind || '', sizeMb: k2.pdfSize || 0 })));
-    const payload = { items: local.map(publicFile), hasMore, counts, suggestions, external,
+    const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
       try { defer(ctx2, caches.default.put(ckey, new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=' + (sr.fuzzy ? 300 : 1800) } }))); } catch (e) {}
