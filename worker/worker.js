@@ -1419,6 +1419,13 @@ async function suggestTitles(env, q, limit = 5) {
 }
 
 // ---------- local result polish: clean titles, dedupe, channel ranking ----------
+// Reversed or letter-split titles ("ا_لاح_ت_س_اب", "ل ى ش") come from some scraped sources: never show them.
+function garbledTitle(t) {
+  const s = String(t || '');
+  const parts = s.split(/[\s_]+/).filter(Boolean);
+  if (parts.length < 5) return false;
+  return parts.filter(p => p.length <= 2).length / parts.length > 0.5;
+}
 function cleanTitle(name) {
   let s = String(name || '');
   s = s.replace(/\.(pdf|epub|docx?|txt|mp3|m4a|wav|ogg|zip|rar|7z|mobi|azw3?)$/i, '');
@@ -1435,6 +1442,7 @@ function polishLocal(items, mainChannel) {
   const seen = new Map();
   for (const f of items) {
     if (BLOCKED_CHANNELS.has(f.channel)) continue;
+    if (garbledTitle(f.title) && garbledTitle(f.file_name)) continue;
     const cleanTitle_ = cleanTitle(f.file_name || f.title);
     const clean = { ...f, title: cleanTitle_, file_name: cleanTitle_ };
     const k = titleKey(f.file_name || f.title) || String(f.id);
@@ -1893,9 +1901,10 @@ async function handleUpdate(env, update, ctx2) {
         kbSearch(env, searchQ, 3).catch(() => []),
       ]) : [[], [], []];
       const extCap = local.length ? 2 : 3;
-      const aj = (ajAll || []).slice(0, extCap);
-      const ext = (iaAll || []).slice(0, extCap);
-      const kbk = (kbAll || []).slice(0, extCap);
+      const okT = x => x && !garbledTitle(x.title);
+      const aj = (ajAll || []).filter(okT).slice(0, extCap);
+      const ext = (iaAll || []).filter(okT).slice(0, extCap);
+      const kbk = (kbAll || []).filter(okT).slice(0, extCap);
       if (!local.length) {
         const sug = await suggestTitles(env, text, 3).catch(() => []);
         const kb = (sug || []).filter(g => g && g.title && g.id).map(g => [{ text: `🔎 ${String(g.title).slice(0, 45)}`, callback_data: 'sq:' + g.id, style: 'primary', icon_custom_emoji_id: ICON.search }]);
@@ -2320,7 +2329,7 @@ async function handleApi(env, request, path, ctx2) {
       kbSearch(env, usedQ, 3).catch(() => []),
     ]) : [[], [], []];
     const { items, hasMore } = sr;
-    const local = polishLocal(items, env.MAIN_CHANNEL);
+    const local = polishLocal(items, env.MAIN_CHANNEL).filter(f => !garbledTitle(f.title));
     if (q) {
       const u = await apiUser(env, request).catch(() => null);
       defer(ctx2, logSearch(env, u && u.id ? u.id : 0, usedQ, local.length));
