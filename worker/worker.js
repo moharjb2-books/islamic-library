@@ -342,16 +342,35 @@ function snapGet(path) {
   }, () => { if (snapMemo.get(k) === p) snapMemoDrop(k); });
   return p;
 }
+// Plain-text title chunks (t/cNNN.txt, one tab-separated row per line): split lines and
+// parse only the rows a query needs. Far cheaper than JSON.parse of the whole chunk.
+const snapTxtMemo = new Map();
+function snapGetLines(path) {
+  const k = snapVer + path;
+  if (snapTxtMemo.has(k)) return snapTxtMemo.get(k);
+  const p = (async () => {
+    const url = SNAP_BASE + path + (snapVer ? '?v=' + snapVer : '');
+    const mk = () => ({ cf: { cacheEverything: true, cacheTtl: 86400 }, signal: AbortSignal.timeout(6000) });
+    let r;
+    try { r = await fetch(url, mk()); } catch (e) { r = await fetch(url, mk()); }
+    if (!r.ok) { const err = new Error('snapshot ' + r.status + ' ' + path); err.status = r.status; throw err; }
+    return (await r.text()).split('\n');
+  })();
+  if (snapTxtMemo.size >= 12) snapTxtMemo.delete(snapTxtMemo.keys().next().value);
+  snapTxtMemo.set(k, p);
+  p.catch(() => { if (snapTxtMemo.get(k) === p) snapTxtMemo.delete(k); });
+  return p;
+}
 async function snapGetRaw(path) {
   const versioned = snapVer && path !== '/meta.json' && path !== '/latest.json';
   const url = SNAP_BASE + path + (versioned ? '?v=' + snapVer : '');
-  const opt = { cf: { cacheEverything: true, cacheTtl: versioned ? 86400 : 120 } };
+  const mk = () => ({ cf: { cacheEverything: true, cacheTtl: versioned ? 86400 : 120 }, signal: AbortSignal.timeout(6000) });
   let r;
-  try { r = await fetch(url, opt); }
-  catch (e) { r = await fetch(url, opt); }
+  try { r = await fetch(url, mk()); }
+  catch (e) { r = await fetch(url, mk()); }
   if (!r.ok && r.status !== 404) {
     // one retry: Pages can hiccup right after a deploy
-    try { const r2 = await fetch(url, opt); if (r2.ok) r = r2; } catch (e) {}
+    try { const r2 = await fetch(url, mk()); if (r2.ok) r = r2; } catch (e) {}
   }
   if (!r.ok) {
     const err = new Error('snapshot ' + r.status + ' ' + path);
@@ -815,11 +834,12 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     const ci = Math.floor(g / 500);
     if (!chunks[ci]) {
       if (fetches >= 10) break;
-      try { chunks[ci] = await snapGet('/t/c' + String(ci).padStart(3, '0') + '.json'); fetches++; }
+      try { chunks[ci] = await snapGetLines('/t/c' + String(ci).padStart(3, '0') + '.txt'); fetches++; }
       catch (e) { continue; }
     }
-    const r = chunks[ci][g % 500];
-    if (!r) continue;
+    const line = chunks[ci][g % 500];
+    if (!line) continue;
+    const r = line.split('\t');
     const title = String(r[1] || '').trim();
     if (!title || junkRow({ title, file_name: r[7] || title, ext: r[3], channel: r[4] })) continue;
     const s = scoreRow(words, norm(title), norm(String(r[2] || '')));
@@ -827,7 +847,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     if (minScore < 0.8) {
       if (s.cover < Math.ceil(words.length / 3) || s.score + 0.3 < (words.length <= 2 ? 0.5 : words.length === 3 ? 0.4 : 0.3) * words.length) continue;
     } else if (s.score < minScore) continue;
-    scoredRows.push({ id: r[0], g, pretty: prettyTitle(title), row: withRow ? snapRowFile([r[0], r[1], r[7] || (r[1] + '.' + r[3]), r[2], r[3], r[5], r[4], r[6], 'https://t.me/' + r[4] + '/' + r[6], '', 'copy', 0]) : null, ...s });
+    scoredRows.push({ id: Number(r[0]), g, pretty: prettyTitle(title), row: withRow ? snapRowFile([Number(r[0]), r[1], r[7] || (r[1] + '.' + r[3]), r[2], r[3], Number(r[5]), r[4], Number(r[6]), 'https://t.me/' + r[4] + '/' + r[6], '', 'copy', 0]) : null, ...s });
   }
   return rankScored(scoredRows, limit, new Set());
 }
@@ -2396,7 +2416,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v25|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v27|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
