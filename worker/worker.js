@@ -706,7 +706,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
         }
       } catch (e) {}
     }
-    if (minScore < 0.8 && w.length >= 3) {
+    if (minScore < 0.8 && w.length >= 4) {
       // build-time typo table (scripts/build_alts.py): typo form -> real words, one direct lookup
       try {
         const ex = tokens.find(x => x.t === w);
@@ -2376,7 +2376,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v24|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v23|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
