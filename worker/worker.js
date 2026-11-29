@@ -314,7 +314,7 @@ let snapVer = '';
 // In-isolate memo of parsed snapshot files (and in-flight fetches): every fetch() counts
 // against the free plan's 50-subrequest limit, so a repeated or concurrent file costs nothing.
 const snapMemo = new Map();
-globalThis.__snapMemoClear = () => { snapMemo.clear(); snapMemoSize.clear(); snapMemoBytes = 0; snapChunkCache.clear(); };
+globalThis.__snapMemoClear = () => { snapMemo.clear(); snapMemoSize.clear(); snapMemoBytes = 0; snapChunkCache.clear(); snapShardMemo.clear(); snapTxtMemo.clear(); };
 // Memory guard: the free plan kills an isolate (error 1102) at 128 MB, and parsed
 // JSON is several times its text size. Keep the memo small and byte-budgeted.
 let snapMemoBytes = 0;
@@ -426,17 +426,68 @@ async function shardKey(t) {
   while (n < t.length && m._splitSet.has(t.slice(0, n))) n++;
   return t.slice(0, n);
 }
+// Shard = text lines "token<TAB>count<TAB>id,id,..." (idx/*.txt). Lines are indexed by
+// token; a posting list is parsed only when a query asks for that token.
+class LS {
+  constructor() { this.m = new Map(); this.c = new Map(); this.p = new Map(); }
+  add(other) { for (const [k, v] of other.m) { this.m.set(k, v); this.c.set(k, other.c.get(k)); } return this; }
+  has(k) { return this.m.has(k); }
+  n(k) { return this.c.get(k) || 0; }
+  keys() { return this.m.keys(); }
+  get(k) {
+    if (this.p.has(k)) return this.p.get(k);
+    const s = this.m.get(k);
+    if (s === undefined) return undefined;
+    const arr = s ? s.split(',').map(Number) : [];
+    this.p.set(k, arr);
+    return arr;
+  }
+}
+const snapShardMemo = new Map();
+function snapShardTxt(key) {
+  const mk = snapVer + '|' + key;
+  if (snapShardMemo.has(mk)) return snapShardMemo.get(mk);
+  const p = (async () => {
+    const url = SNAP_BASE + '/idx/' + encodeURIComponent(key) + '.txt' + (snapVer ? '?v=' + snapVer : '');
+    const o = () => ({ cf: { cacheEverything: true, cacheTtl: 86400 }, signal: AbortSignal.timeout(6000) });
+    let r;
+    try { r = await fetch(url, o()); } catch (e) { r = await fetch(url, o()); }
+    if (!r.ok && r.status !== 404) { try { const r2 = await fetch(url, o()); if (r2.ok) r = r2; } catch (e) {} }
+    if (!r.ok) { const err = new Error('snapshot ' + r.status + ' idx ' + key); err.status = r.status; throw err; }
+    const text = await r.text();
+    const ls = new LS();
+    let pos = 0;
+    const L = text.length;
+    while (pos < L) {
+      let e = text.indexOf('\n', pos);
+      if (e < 0) e = L;
+      const a1 = text.indexOf('\t', pos);
+      if (a1 > 0 && a1 < e) {
+        const a2 = text.indexOf('\t', a1 + 1);
+        const k = text.slice(pos, a1);
+        ls.m.set(k, text.slice(a2 + 1, e));
+        ls.c.set(k, Number(text.slice(a1 + 1, a2)));
+      }
+      pos = e + 1;
+    }
+    return ls;
+  })();
+  if (snapShardMemo.size >= 24) snapShardMemo.delete(snapShardMemo.keys().next().value);
+  snapShardMemo.set(mk, p);
+  p.catch(() => { if (snapShardMemo.get(mk) === p) snapShardMemo.delete(mk); });
+  return p;
+}
 async function snapShard(key) {
   // 404 on a deeper key: walk back to the shorter parent shard (holds tokens that end there).
   for (let n = key.length; n >= 2; n--) {
-    try { return await snapGet('/idx/' + encodeURIComponent(key.slice(0, n)) + '.json'); }
+    try { return await snapShardTxt(key.slice(0, n)); }
     catch (e) { if (!(e && e.status === 404) || n === 2) throw e; }
   }
 }
 // Fuzzy variant: a typo in the last prefix char names a sibling shard that may not
 // exist; then load up to 4 sibling shards one edit away (meta.kids lists children).
 async function snapShardFuzzy(key) {
-  try { return await snapGet('/idx/' + encodeURIComponent(key) + '.json'); }
+  try { return await snapShardTxt(key); }
   catch (e) { if (!(e && e.status === 404)) throw e; }
   let m = null;
   try { m = await snapMeta(); } catch (e) {}
@@ -444,8 +495,8 @@ async function snapShardFuzzy(key) {
   const kids = m && m.kids && m.kids[parent];
   if (!kids) return snapShard(key);
   const near = kids.filter(k => k !== key && editDist(k, key, 1) <= 1).slice(0, 4);
-  const out = {};
-  for (const k of near) { try { Object.assign(out, await snapGet('/idx/' + encodeURIComponent(k) + '.json')); } catch (e) {} }
+  const out = new LS();
+  for (const k of near) { try { out.add(await snapShardTxt(k)); } catch (e) {} }
   return out;
 }
 async function snapPostings(word) {
@@ -455,12 +506,12 @@ async function snapPostings(word) {
     if (e && e.status === 404) return [];  // no shard for this prefix = no matches
     throw e;  // snapshot unreachable: let searchFiles fall back to D1
   }
-  if (!shard || typeof shard !== 'object') return [];
-  if (shard[word]) return shard[word];
+  if (!shard) return [];
+  if (shard.has(word)) return shard.get(word);
   const out = [];
-  for (const k of Object.keys(shard)) {
+  for (const k of shard.keys()) {
     if (k.startsWith(word)) {
-      for (const i of shard[k]) { out.push(i); if (out.length >= 20000) break; }
+      for (const i of shard.get(k)) { out.push(i); if (out.length >= 20000) break; }
     }
     if (out.length >= 20000) break;
   }
@@ -703,7 +754,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   const perWord = [];
   let altBudget = 5;
   for (const w of words) {
-    let shard = {};
+    const shard = new LS();
     const prefs = new Set([await shardKey(w)]);
     if (minScore < 0.8) {
       // sound-alike letters (ض/ظ, س/ص/ث, ت/ط, د/ذ/ز, ك/ق) live in other shards
@@ -714,11 +765,11 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
       }
     }
     for (const pf of prefs) {
-      try { Object.assign(shard, await snapShardFuzzy(pf)); } catch (e) {}
+      try { shard.add(await snapShardFuzzy(pf)); } catch (e) {}
     }
     const tokens = [];
     let budget = 500;
-    for (const k of Object.keys(shard)) {
+    for (const k of shard.keys()) {
       if (k.length < 2) continue;
       let q = 0;
       if (k === w) q = 1.0;
@@ -731,7 +782,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
         if (q === 0 && minScore < 0.8 && w.length >= 3 && phon(w) === phon(k)) q = 0.6;
         if (minScore < 0.8 && w.length >= 4 && q < 0.65 && skel(w) === skel(k)) q = 0.65;
       }
-      if (q > 0) tokens.push({ t: k, q, n: shard[k].length });
+      if (q > 0) tokens.push({ t: k, q, n: shard.n(k) });
     }
     if (minScore < 0.8 && w.length >= 4) {
       // vowel-letter typos anywhere in the word: look the consonant skeleton up directly
@@ -769,7 +820,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   const candIdx = [];
   for (const t of rare.tokens) {
     const shard = await snapShard(await shardKey(t.t)).catch(() => null);
-    const posts = shard ? shard[t.t] : null;
+    const posts = shard ? shard.get(t.t) : null;
     if (!posts) continue;
     // Prefer the forced channel's id block (cr_wrr) over the newest channels,
     // same as snapSearch, then fill from the rest newest-first.
@@ -799,7 +850,7 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
           let merged = [];
           for (const x of tk) {
             const sh = await snapShard(await shardKey(x.t)).catch(() => null);
-            if (sh && sh[x.t]) merged = merged.length ? merged.concat(sh[x.t]) : sh[x.t];
+            if (sh && sh.get(x.t)) merged = merged.length ? merged.concat(sh.get(x.t)) : sh.get(x.t);
           }
           if (tk.length > 1) merged = Array.from(new Set(merged)).sort((a, b) => a - b);
           return merged;
@@ -2416,7 +2467,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v27|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v28|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
