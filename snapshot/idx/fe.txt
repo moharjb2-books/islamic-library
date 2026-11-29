@@ -1,4 +1,0 @@
-ferriss	1	4289
-fent	1	234004
-fekreyya	1	291631
-female	1	599085

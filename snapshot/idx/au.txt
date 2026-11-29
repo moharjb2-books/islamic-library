@@ -1,3 +1,0 @@
-authenticity	2	41815,72719
-autosaved	1	173425
-author	3	339111,339112,339328

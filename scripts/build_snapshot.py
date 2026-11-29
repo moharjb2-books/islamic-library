@@ -230,4 +230,3 @@ print('rows:', len(compact), 'chunks:', nchunks, 'idx shards:', len(idx),
 import subprocess, sys
 subprocess.run([sys.executable, "scripts/build_alts.py"], check=False)
 
-subprocess.run([sys.executable, "scripts/build_idx_txt.py"], check=False)

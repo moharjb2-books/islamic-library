@@ -1,4 +1,0 @@
-function	1	3769
-fulani	3	172583,241021,600723
-fulfulde	2	211921,257235
-fundamentalist	2	229584,230587

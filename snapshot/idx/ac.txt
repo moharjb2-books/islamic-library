@@ -1,3 +1,0 @@
-accounting	1	150765
-acrobat	2	270264,271290
-actfl	1	434724

@@ -1,4 +1,0 @@
-our	2	5057,267548
-output	1	180264
-ouadiha	1	332326
-oudhia	1	393177

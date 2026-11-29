@@ -1,7 +1,0 @@
-ketab	1	167301
-kemanp	1	181241
-keman	1	181243
-keabsahan	1	283868
-kerbau	1	334991
-keys	1	339317
-kevin	1	475238
