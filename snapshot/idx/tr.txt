@@ -1,0 +1,8 @@
+traduction	2	23860,76261
+traces	2	23860,76261
+training	2	28693,69081
+triz	1	186671
+tr	1	292331
+translations	1	398699
+transliteration	1	502547
+translation	2	502548,591885

@@ -1,0 +1,4 @@
+burmese	3	172576,241014,600716
+bulughamal	1	177696
+bughyatul	1	293408
+buku	1	335192

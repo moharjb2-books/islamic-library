@@ -229,3 +229,5 @@ print('rows:', len(compact), 'chunks:', nchunks, 'idx shards:', len(idx),
 # typo-correction table (alt/) is derived from the fresh index
 import subprocess, sys
 subprocess.run([sys.executable, "scripts/build_alts.py"], check=False)
+
+subprocess.run([sys.executable, "scripts/build_idx_txt.py"], check=False)

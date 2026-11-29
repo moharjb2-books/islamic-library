@@ -1,0 +1,5 @@
+cavalier	1	3768
+capital	1	284081
+causes	1	339328
+calameo	1	402916
+caroll	1	518604
