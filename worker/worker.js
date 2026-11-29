@@ -752,23 +752,32 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   // exactly in the index, their posting intersection is a dense, accurate candidate set.
   if (minScore < 0.8) {
     try {
-      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 2);
-      if (exactW.length === 2 && words.length >= 2) {
-        const lists = [];
-        for (const p of exactW) {
+      const exactW = ranked.filter(p => p.tokens[0].q >= 0.85 && p.tokens[0].n < 20000 + 1).slice(0, 3);
+      if (exactW.length >= 2 && words.length >= 2) {
+        const loadList = async p => {
           const tk = [p.tokens[0]];
-          if (p.tokens[0].q >= 0.9 && p.tokens[1] && p.tokens[1].q >= 0.9) tk.push(p.tokens[1]);
+          if (p.tokens[0].q >= 0.9) for (const x of p.tokens.slice(1, 3)) if (x.q >= 0.9) tk.push(x);
           let merged = [];
           for (const x of tk) {
             const sh = await snapShard(await shardKey(x.t)).catch(() => null);
             if (sh && sh[x.t]) merged = merged.length ? merged.concat(sh[x.t]) : sh[x.t];
           }
           if (tk.length > 1) merged = Array.from(new Set(merged)).sort((a, b) => a - b);
-          lists.push(merged);
-        }
-        if (lists[0].length && lists[1].length) {
-          const set = new Set(lists[0]);
-          const both = lists[1].filter(g => set.has(g));
+          return merged;
+        };
+        const l0 = await loadList(exactW[0]);
+        const l1 = await loadList(exactW[1]);
+        if (l0.length && l1.length) {
+          const set = new Set(l0);
+          let both = l1.filter(g => set.has(g));
+          if (both.length > 100 && exactW[2]) {
+            const l2 = await loadList(exactW[2]);
+            if (l2.length) {
+              const s3 = new Set(l2);
+              const b3 = both.filter(g => s3.has(g));
+              if (b3.length) both = b3;
+            }
+          }
           if (both.length) {
             const m2 = await snapMeta().catch(() => null);
             let pref = both;
@@ -2369,7 +2378,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v16|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v17|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
