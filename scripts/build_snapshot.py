@@ -154,6 +154,9 @@ for i in range(0, len(compact), CHUNK):
         return [x[0], x[1], x[3], x[4], x[6], x[5], x[7], 0 if (fn == x[1] or fn == x[1] + '.' + x[4]) else fn]
     with open(f'{OUT}/t/c{i//CHUNK:03d}.json', 'w') as f:
         json.dump([_lite(x) for x in compact[i:i+CHUNK]], f, ensure_ascii=False, separators=(',', ':'))
+    def _c(v): return str(v).replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
+    with open(f'{OUT}/t/c{i//CHUNK:03d}.txt', 'w') as f:
+        f.write('\n'.join('\t'.join(_c(v) if v else '' if v == 0 and k == 7 else _c(v) for k, v in enumerate(_lite(x))) for x in compact[i:i+CHUNK]))
 
 SPLIT = set()
 KIDS = {}
