@@ -216,3 +216,7 @@ with open(f'{OUT}/meta.json', 'w') as f:
 
 print('rows:', len(compact), 'chunks:', nchunks, 'idx shards:', len(idx),
       'tokens:', sum(len(s) for s in idx.values()))
+
+# typo-correction table (alt/) is derived from the fresh index
+import subprocess, sys
+subprocess.run([sys.executable, "scripts/build_alts.py"], check=False)
