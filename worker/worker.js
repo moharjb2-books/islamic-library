@@ -673,6 +673,28 @@ function volSort(items) {
     if (!g) { g = { first: i, list: [] }; groups.set(key, g); }
     g.list.push({ f, vol: v.vol, part: v.part, i });
   });
+  // Volumes that lead with their number ("97 كتاب التوحيد فتح الباري شرح صحيح
+  // البخاري") each form a one-item group by their opening words. Merge such
+  // singletons that share the same closing words (the book name) into one group.
+  const tails = new Map();
+  for (const [key, g] of groups) {
+    if (g.list.length !== 1 || g.list[0].vol === null) continue;
+    const toks = norm(String(g.list[0].f.file_name || g.list[0].f.title || '').replace(/[٠-٩\d]+/g, ' '))
+      .split(/\s+/).filter(t => t.length > 1);
+    if (toks.length < 5) continue;
+    const tk = toks.slice(-4).join(' ');
+    if (!tails.has(tk)) tails.set(tk, []);
+    tails.get(tk).push(key);
+  }
+  for (const keys of tails.values()) {
+    if (keys.length < 3) continue;
+    const head = groups.get(keys[0]);
+    for (const k of keys.slice(1)) {
+      const g = groups.get(k);
+      head.list.push(...g.list); head.first = Math.min(head.first, g.first);
+      groups.delete(k);
+    }
+  }
   const cmp = (a, b) =>
     ((a.vol === null ? Infinity : a.vol) - (b.vol === null ? Infinity : b.vol)) ||
     ((a.part === null ? 0 : a.part) - (b.part === null ? 0 : b.part)) || (a.i - b.i);
@@ -2440,7 +2462,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v33|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v34|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
