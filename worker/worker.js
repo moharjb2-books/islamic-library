@@ -218,7 +218,9 @@ async function getSettings(env) {
 // strong match), then total quality; author matches add a small bonus.
 // Consonant skeleton: drops ا و ي ه after the first letter, so ه/و/ي confusions and
 // extra vowel letters ("التنبيوات" vs "التنبيهات") compare equal.
-function skel(x) { return x.length < 4 ? x : x[0] + x.slice(1).replace(/[اويهى]/g, ''); }
+function skel(x) { return x.length < 4 ? x : x[0] + x.slice(1).replace(/[اويهىء]/g, ''); }
+// Same as the builder's skel2: the definite article is dropped first.
+function skel2(w) { if (w.startsWith('ال') && w.length >= 5) w = w.slice(2); return skel(w); }
 function wordQuality(w, titleToks, authorToks) {
   let best = 0;
   for (const t of titleToks) {
@@ -644,7 +646,6 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
     for (const pf of prefs) {
       try { Object.assign(shard, await snapShardFuzzy(pf)); } catch (e) {}
     }
-    if (!Object.keys(shard).length) { perWord.push({ w, tokens: [] }); continue; }
     const tokens = [];
     let budget = 500;
     for (const k of Object.keys(shard)) {
@@ -661,6 +662,18 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
         if (q === 0 && minScore < 0.8 && w.length >= 4 && skel(w) === skel(k)) q = 0.65;
       }
       if (q > 0) tokens.push({ t: k, q, n: shard[k].length });
+    }
+    if (minScore < 0.8 && w.length >= 4) {
+      // vowel-letter typos anywhere in the word: look the consonant skeleton up directly
+      try {
+        const sk = skel2(w);
+        if (sk.length >= 3) {
+          const sm = await snapGet('/skel/' + encodeURIComponent(sk.slice(0, 3)) + '.json');
+          for (const [t2, n2] of (sm[sk] || [])) {
+            if (!tokens.some(x => x.t === t2)) tokens.push({ t: t2, q: t2 === w ? 1 : 0.66, n: n2 });
+          }
+        }
+      } catch (e) {}
     }
     tokens.sort((a, b) => b.q - a.q || b.n - a.n);
     perWord.push({ w, tokens: tokens.slice(0, 5) });
@@ -1465,19 +1478,20 @@ function extRows(aj, ext, kbk) {
   const rows = [];
   for (const a of aj) {
     const row = [{ text: fmtExtLabel(a), url: a.url, style: 'success' }];
-    if (a.alt) row.push({ text: `⬇️ ${a.altKind}`, url: a.alt, style: 'primary' });
     rows.push(row);
+    // other format of the same book: its own full-width row (title + format), never a side button
+    if (a.alt) rows.push([{ text: `📕 ${a.title} (${a.altKind || 'ملف'})`, url: a.alt, style: 'success' }]);
   }
   for (const e of ext) rows.push([{ text: fmtExtLabel(e), url: e.url, style: 'primary' }]);
   for (const k of kbk) {
     const row = [{ text: fmtExtLabel(k), url: k.url, style: 'primary' }];
-    if (k.pdf) row.push({ text: `⬇️ PDF${k.pdfSize ? ' ' + k.pdfSize + 'MB' : ''}`, url: k.pdf, style: 'success' });
     rows.push(row);
+    if (k.pdf) rows.push([{ text: `📕 ${k.title} (PDF${k.pdfSize ? ' ' + k.pdfSize + 'MB' : ''})`, url: k.pdf, style: 'success' }]);
   }
   return rows;
 }
 function extText(aj, ext, kbk) {
-  return (aj.length ? '\n\n📘 من الجامع aljam3.com (تحميل مباشر):' : '')
+  return ''
     + (kbk.length ? '\n\n📗 من كتاب أونلاين:' : '')
     + (ext.length ? '\n\n📙 من المكتبة الوقفية:' : '');
 }
@@ -1916,7 +1930,6 @@ async function handleUpdate(env, update, ctx2) {
           text: `🔍 لم أجد نتائج مطابقة لـ«${text}».`
             + (sug.length ? '\n\nهل تقصد:' : '')
             + extText(aj, ext, kbk)
-            + '\n\n🔗 أو ابحث في مكتبات سنّية موثوقة:'
             + (!sug.length && !aj.length && !ext.length && !kbk.length ? '\nجرّب اسمًا أقصر أو جزءًا من اسم الكتاب أو المؤلف.' : ''),
           reply_markup: kb.length ? { inline_keyboard: kb } : undefined,
         });
