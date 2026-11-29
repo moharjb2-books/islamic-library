@@ -636,7 +636,7 @@ function volInfo(title) {
   const raw = String(title || '').replace(/[٠-٩]/g, d => AR_DIGIT[d]);
   const rawTokens = raw.split(/\s+/).filter(Boolean);
   let vol = null, part = null;
-  const numTok = rawTokens.findIndex(t => /\d{1,4}/.test(t));
+  const numTok = rawTokens.findIndex((t, k) => /\d{1,4}/.test(t) && !/^(اجزاء|أجزاء|مجلدات)$/.test(rawTokens[k + 1] || '') );
   if (numTok >= 0) {
     vol = parseInt(rawTokens[numTok].match(/\d{1,4}/)[0], 10);
     // "14 أ" / "14 ب": two halves of one volume, أ before ب.
@@ -660,19 +660,34 @@ function volInfo(title) {
   return { stem, vol, part };
 }
 function volSort(items) {
-  const firstIdx = new Map();
-  const meta = items.map((f, i) => {
+  // Group by book stem (first appearance decides group order). Inside a group
+  // the copies are split into sets: a set holds one copy of each volume, taken
+  // in pool order (first-added channel first). A volume number that is already
+  // taken in every set so far starts a new set, so a duplicate edition restarts
+  // at 1 after the first set instead of interleaving as 1,1,2,2.
+  const groups = new Map();
+  items.forEach((f, i) => {
     const v = volInfo(cleanTitle(f.file_name || f.title));
     const key = v.stem || ('#' + f.id);
-    if (!firstIdx.has(key)) firstIdx.set(key, i);
-    return { f, key, vol: v.vol, part: v.part, i };
+    let g = groups.get(key);
+    if (!g) { g = { first: i, list: [] }; groups.set(key, g); }
+    g.list.push({ f, vol: v.vol, part: v.part, i });
   });
-  meta.sort((a, b) =>
-    (firstIdx.get(a.key) - firstIdx.get(b.key)) ||
+  const cmp = (a, b) =>
     ((a.vol === null ? Infinity : a.vol) - (b.vol === null ? Infinity : b.vol)) ||
-    ((a.part === null ? 0 : a.part) - (b.part === null ? 0 : b.part)) ||
-    (a.i - b.i));
-  return meta.map(x => x.f);
+    ((a.part === null ? 0 : a.part) - (b.part === null ? 0 : b.part)) || (a.i - b.i);
+  const out = [];
+  for (const g of [...groups.values()].sort((a, b) => a.first - b.first)) {
+    const sets = [];
+    for (const m of g.list) {   // pool order
+      const slot = (m.vol === null ? 'n' : m.vol + ':' + (m.part || 0));
+      let s2 = sets.find(x => !x.used.has(slot));
+      if (!s2) { s2 = { used: new Set(), list: [] }; sets.push(s2); }
+      s2.used.add(slot); s2.list.push(m);
+    }
+    for (const s2 of sets) { s2.list.sort(cmp); for (const m of s2.list) out.push(m.f); }
+  }
+  return out;
 }
 async function snapGetFileById(id) {
   const lst = await snapGet('/byid/b' + (id % 64) + '.json');
@@ -2416,7 +2431,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v31|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v32|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
