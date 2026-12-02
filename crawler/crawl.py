@@ -55,6 +55,10 @@ def get(url, tries=4):
     raise last
 
 
+class D1Paused(Exception):
+    """Worker says D1 is capped/unavailable (429 write budget, 503): stop cleanly."""
+
+
 def post(path, payload):
     data = json.dumps(payload).encode()
     req = urllib.request.Request(
@@ -64,8 +68,13 @@ def post(path, payload):
             "Authorization": "Bearer " + INGEST_SECRET,
             "User-Agent": UA,
         }, method="POST")
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        if e.code in (429, 500, 502, 503, 504):
+            raise D1Paused(f"ingest HTTP {e.code}")
+        raise
 
 
 def direct_url(url):
@@ -264,6 +273,8 @@ def backfill_range(username, bot_member, scan_from, scan_to):
                 try:
                     r = post("", {"channel": username, "items": items, "bot_member": bot_member})
                     total_new += r.get("added", 0)
+                except D1Paused:
+                    raise
                 except Exception as e:
                     print(f"  ingest failed: {e}", flush=True)
                 items = []
@@ -273,6 +284,8 @@ def backfill_range(username, bot_member, scan_from, scan_to):
         try:
             r = post("", {"channel": username, "items": items, "bot_member": bot_member})
             total_new += r.get("added", 0)
+        except D1Paused:
+            raise
         except Exception as e:
             print(f"  ingest failed: {e}", flush=True)
     new_cursor = scan_from
@@ -355,6 +368,8 @@ def crawl_channel_embed(ch):
                 if last_marker: payload["last_message_id"] = last_marker
                 r = post("", payload)
                 total_new += r.get("added", 0)
+            except D1Paused:
+                raise
             except Exception as e:
                 print(f"  ingest failed: {e}", flush=True)
             items = []
@@ -365,6 +380,8 @@ def crawl_channel_embed(ch):
             if last_marker: payload["last_message_id"] = last_marker
             r = post("", payload)
             total_new += r.get("added", 0)
+        except D1Paused:
+            raise
         except Exception as e:
             print(f"  ingest failed: {e}", flush=True)
     print(f"== @{username}: {total_new} new files (scanned {scan_from}-{scan_to}, max {max_id})", flush=True)
@@ -433,6 +450,8 @@ def crawl_channel(ch):
                               "last_message_id": max_id})
                 total_new += r.get("added", 0)
                 print(f"  page {page+1}: sent {len(items)}, added {r.get('added')}", flush=True)
+            except D1Paused:
+                raise
             except Exception as e:
                 print(f"  ingest failed: {e}", flush=True)
                 break
@@ -463,7 +482,11 @@ def main():
                 post("/ingest/export-jobs/done", {"id": job["id"], "status": "failed", "note": str(e)[:280]})
             except Exception:
                 pass
-    channels = get_sources()
+    try:
+        channels = get_sources()
+    except Exception as e:
+        print(f"sources unavailable (D1 capped?), skipping this run: {e}", flush=True)
+        return
     if not channels:
         print("no sources configured", flush=True)
         return
@@ -473,6 +496,9 @@ def main():
             continue
         try:
             total += crawl_channel(ch)
+        except D1Paused as e:
+            print(f"D1 paused ({e}); stopping run cleanly, next scheduled run retries", flush=True)
+            break
         except Exception as e:
             print(f"channel {ch.get('username')} failed: {e}", flush=True)
         time.sleep(DELAY)

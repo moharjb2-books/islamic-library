@@ -132,8 +132,14 @@ async function migrate(env) {
   // DDL is a write. Every fresh isolate used to replay the whole schema; one
   // settings read now skips it unless the version really changed.
   try {
-    const v = await env.DB.prepare("SELECT value FROM settings WHERE key = 'schema_v'").first();
-    if (v && v.value === SCHEMA_VERSION) { migrated = true; return; }
+    // One read for both flags. fts_ready used to be checked only on the DDL path,
+    // so a fresh isolate left ftsOk=false and every D1 search fell back to LIKE
+    // (a full scan of ~99k rows per query), which burned the daily read quota.
+    const vs = await env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('schema_v','fts_ready')").all();
+    const m = {};
+    for (const r of (vs.results || [])) m[r.key] = r.value;
+    if (m.fts_ready === '1') ftsOk = true;
+    if (m.schema_v === SCHEMA_VERSION) { migrated = true; return; }
   } catch (e) { /* no settings table yet (fresh DB) or a transient error: run the DDL */ }
   try {
     await withTimeout((async () => {
