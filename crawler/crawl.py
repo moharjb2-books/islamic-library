@@ -18,16 +18,16 @@ import urllib.error
 
 INGEST_URL = os.environ["INGEST_URL"].rstrip("/")
 INGEST_SECRET = os.environ["INGEST_SECRET"]
-MAX_PAGES = int(os.environ.get("MAX_PAGES", "25"))
-DELAY = float(os.environ.get("DELAY", "1.5"))
-EMBED_BACKFILL = int(os.environ.get("EMBED_BACKFILL", "150"))
-EMBED_MAX_SCAN = int(os.environ.get("EMBED_MAX_SCAN", "150"))
+MAX_PAGES = int(os.environ.get("MAX_PAGES") or "25")
+DELAY = float(os.environ.get("DELAY") or "1.5")
+EMBED_BACKFILL = int(os.environ.get("EMBED_BACKFILL") or "150")
+EMBED_MAX_SCAN = int(os.environ.get("EMBED_MAX_SCAN") or "150")
 CHANNEL_ONLY = (os.environ.get("CHANNEL_ONLY") or "").strip().lower()
 BACKFILL = os.environ.get("BACKFILL") == "1"
-EMBED_FROM = int(os.environ.get("EMBED_FROM", "0"))
-EMBED_TO = int(os.environ.get("EMBED_TO", "0"))
-EMBED_BATCH = int(os.environ.get("EMBED_BATCH", "30000"))
-EMBED_WORKERS = int(os.environ.get("EMBED_WORKERS", "4"))
+EMBED_FROM = int(os.environ.get("EMBED_FROM") or "0")
+EMBED_TO = int(os.environ.get("EMBED_TO") or "0")
+EMBED_BATCH = int(os.environ.get("EMBED_BATCH") or "30000")
+EMBED_WORKERS = int(os.environ.get("EMBED_WORKERS") or "4")
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
