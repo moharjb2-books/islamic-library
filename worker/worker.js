@@ -2466,7 +2466,7 @@ async function handleApi(env, request, path, ctx2) {
       if (meta && meta.files) return json({ files: meta.files, channels: meta.channels || 0, snapshot: true });
     } catch (e) {}
     try {
-      const files = await env.DB.prepare('SELECT COUNT(*) AS c FROM files').first();
+      const files = { c: await d1FilesCount(env) };
       const channels = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
       return json({ files: files.c || 0, channels: channels.c || 0 });
     } catch (e) { snapNote(); }
@@ -2598,7 +2598,7 @@ async function handleApi(env, request, path, ctx2) {
         // take seconds each on a slow or capped DB.
         const one = (sql) => withTimeout(env.DB.prepare(sql).first(), 1500);
         const [files, users, usersToday, activeToday, searchesTotal, chans, forced] = await Promise.all([
-          one('SELECT COUNT(*) AS c FROM files'),
+          withTimeout(d1FilesCount(env).then(c => ({ c })), 1500),
           one('SELECT COUNT(*) AS c FROM users'),
           one("SELECT COUNT(*) AS c FROM users WHERE first_seen >= unixepoch('now','start of day')"),
           one("SELECT COUNT(*) AS c FROM users WHERE last_seen >= unixepoch('now','start of day')"),
@@ -2886,16 +2886,36 @@ export default {
 // Full-table COUNT(*) reads are expensive on D1 (one row read per row); the
 // monitor polls this route, so keep the numbers for five minutes.
 let d1CountsCache = { at: 0, v: null };
+// COUNT(*) over files reads every row (about 99k reads per call), and the monitor
+// plus the admin page call it all day. The files total moves slowly, so it is
+// cached for 6 hours, shared across isolates through the colo cache.
+let d1FilesCache = { at: 0, c: null };
+async function d1FilesCount(env) {
+  const TTL = 6 * 3600 * 1000;
+  if (d1FilesCache.c !== null && Date.now() - d1FilesCache.at < TTL) return d1FilesCache.c;
+  const ck = (typeof caches !== 'undefined' && caches.default) ? new Request('https://countcache.internal/files') : null;
+  if (ck) {
+    try {
+      const hit = await caches.default.match(ck);
+      if (hit) { const j = await hit.json(); d1FilesCache = { at: Date.now(), c: j.c }; return j.c; }
+    } catch (e) {}
+  }
+  const r = await env.DB.prepare('SELECT COUNT(*) c FROM files').first();
+  const c = (r && r.c) || 0;
+  d1FilesCache = { at: Date.now(), c };
+  if (ck) { try { await caches.default.put(ck, new Response(JSON.stringify({ c }), { headers: { 'cache-control': 'max-age=21600' } })); } catch (e) {} }
+  return c;
+}
 async function d1Counts(env) {
   if (d1CountsCache.v && Date.now() - d1CountsCache.at < 300000) return d1CountsCache.v;
   const one = (sql) => env.DB.prepare(sql).first();
   const [files, users, searches, channels] = await Promise.all([
-    one('SELECT COUNT(*) c FROM files'),
+    d1FilesCount(env),
     one('SELECT COUNT(*) c FROM users'),
     one('SELECT COUNT(*) c FROM searches'),
     one('SELECT COUNT(*) c FROM channels WHERE active = 1'),
   ]);
-  const v = { files: files.c || 0, users: users.c || 0, searches: searches.c || 0, channels: channels.c || 0 };
+  const v = { files: files || 0, users: users.c || 0, searches: searches.c || 0, channels: channels.c || 0 };
   d1CountsCache = { at: Date.now(), v };
   return v;
 }
