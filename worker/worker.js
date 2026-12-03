@@ -204,19 +204,49 @@ const DEFAULTS = {
 };
 let settingsCache = { at: 0, s: null };
 let overviewCache = { at: 0, s: null };
+// Blocked-words policy must survive a D1 outage on a brand-new instance, so a
+// second copy lives in the edge Cache API (written on every change and every
+// good load) and a baked floor in the code is the last resort.
+// BAKED_BLOCKED_WORDS: refresh by redeploy when the owner's list changes
+// (the live list was empty when this floor was created).
+const BAKED_BLOCKED_WORDS = [];
+const POLICY_KEY = 'https://policy.internal/blocked_words_v1';
+let policyWrittenFor = null;
+async function policyCachePut(text) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return;
+    await caches.default.put(new Request(POLICY_KEY), new Response(JSON.stringify({ t: String(text || '') }),
+      { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=2592000' } }));
+    policyWrittenFor = String(text || '');
+  } catch (e) {}
+}
+async function policyFallback() {
+  try {
+    if (typeof caches !== 'undefined' && caches.default) {
+      const hit = await caches.default.match(new Request(POLICY_KEY));
+      if (hit) { const j = await hit.json(); if (j && typeof j.t === 'string') return j.t; }
+    }
+  } catch (e) {}
+  return BAKED_BLOCKED_WORDS.join('\n');
+}
+async function degradedSettings(base) {
+  // D1 unreadable and no good in-memory copy: defaults + the best known policy,
+  // never "empty policy" unless that is really what was last stored.
+  return { ...(base || DEFAULTS), blocked_words: await policyFallback() };
+}
 async function getSettings(env) {
   if (settingsCache.s && Date.now() - settingsCache.at < 300000) return settingsCache.s;
-  if (snapOn && !snapMaybeProbe()) return settingsCache.s || { ...DEFAULTS };
+  if (snapOn && !snapMaybeProbe()) return settingsCache.s || await degradedSettings();
   const s = { ...DEFAULTS };
   try {
     const rows = await withTimeout(env.DB.prepare('SELECT key, value FROM settings').all(), 2500);
     for (const r of rows.results || []) s[r.key] = r.value;
     snapRecovered();
     settingsCache = { at: Date.now(), s };
+    if (policyWrittenFor !== String(s.blocked_words || '')) await policyCachePut(s.blocked_words);
   } catch (e) { snapNote(); }
-  return settingsCache.s || s;
+  return settingsCache.s || await degradedSettings();
 }
-
 
 // ---------- blocked words (owner-managed; a matching search gets "غير متوفر") ----------
 const BLOCKED_REPLY = 'غير متوفر';
@@ -2788,6 +2818,7 @@ async function handleApi(env, request, path, ctx2) {
           next = cur.filter(x => norm(x) !== norm(w));
         } else return json({ error: 'bad action' }, 400);
         await setSetting(env, 'blocked_words', next.join('\n'));
+        await policyCachePut(next.join('\n'));
         overviewCache = { at: 0, s: null };
         return json({ ok: true, words: next });
       } catch (e) { snapNote(); return dbDown(); }
