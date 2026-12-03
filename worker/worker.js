@@ -200,6 +200,7 @@ const DEFAULTS = {
   protect_content: '0',
   notify_new: '0',
   admin_ids: '',
+  blocked_words: '',
 };
 let settingsCache = { at: 0, s: null };
 let overviewCache = { at: 0, s: null };
@@ -216,6 +217,31 @@ async function getSettings(env) {
   return settingsCache.s || s;
 }
 
+
+// ---------- blocked words (owner-managed; a matching search gets "غير متوفر") ----------
+const BLOCKED_REPLY = 'غير متوفر';
+function blockedList(settings) {
+  return String((settings && settings.blocked_words) || '').split('\n').map(x => x.trim()).filter(Boolean);
+}
+function stripAl(t) { return t.length > 3 && t.startsWith('ال') ? t.slice(2) : t; }
+function isBlockedQuery(settings, q) {
+  const list = blockedList(settings);
+  if (!list.length) return false;
+  const nq = norm(q).trim();
+  if (!nq) return false;
+  const toks = nq.split(/\s+/).filter(Boolean);
+  const tokSet = new Set();
+  for (const t of toks) { tokSet.add(t); tokSet.add(stripAl(t)); if (t.length > 1 && t[0] === 'و') tokSet.add(stripAl(t.slice(1))); }
+  const padded = ' ' + toks.map(stripAl).join(' ') + ' ';
+  for (const raw of list) {
+    const w = norm(raw).trim();
+    if (!w) continue;
+    const parts = w.split(/\s+/).map(stripAl);
+    if (parts.length === 1) { if (tokSet.has(parts[0])) return true; }
+    else if (padded.includes(' ' + parts.join(' ') + ' ')) return true;
+  }
+  return false;
+}
 
 // ---------- relevance scoring (shared by both suggesters) ----------
 // Per query word, best match quality against a row's title/author tokens:
@@ -2076,6 +2102,10 @@ async function handleUpdate(env, update, ctx2) {
       // Plain search in chat
       if (text.length > 200) text = text.slice(0, 200);
       text = stripLeadingBookWord(text);
+      if (isBlockedQuery(settings, text)) {
+        await tg(env, 'sendMessage', { chat_id: chatId, message_thread_id: msg.__threadId, text: BLOCKED_REPLY });
+        return;
+      }
       const perPage = parseInt(settings.per_page, 10) || 10;
       rememberQuery(chatId, text);
       const audioAsked = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(text);
@@ -2484,6 +2514,9 @@ async function handleApi(env, request, path, ctx2) {
     const q = stripLeadingBookWord((url.searchParams.get('q') || '').slice(0, 120));
     const ext = url.searchParams.get('ext') || 'all';
     const off = parseInt(url.searchParams.get('off') || '0', 10) || 0;
+    if (q && isBlockedQuery(settings, q)) {
+      return json({ items: [], hasMore: false, next: null, counts: null, suggestions: null, external: [], blocked: true, message: BLOCKED_REPLY });
+    }
     const perPage = parseInt(settings.per_page, 10) || 10;
     // Local channels and external libraries searched together, in parallel.
     const audioOnly = ext === 'audio';
@@ -2742,6 +2775,24 @@ async function handleApi(env, request, path, ctx2) {
       } catch (e) { snapNote(); return dbDown(); }
     }
 
+    if (path === '/api/admin/blocked') {
+      try {
+        const cur = blockedList(await getSettings(env));
+        if (request.method !== 'POST') return json({ words: cur });
+        const w = String(body.word || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        let next = cur;
+        if (body.action === 'add') {
+          if (!w) return json({ error: 'empty', message: 'اكتب الكلمة أولًا' }, 400);
+          if (!cur.some(x => norm(x) === norm(w))) next = cur.concat([w]).slice(0, 500);
+        } else if (body.action === 'remove') {
+          next = cur.filter(x => norm(x) !== norm(w));
+        } else return json({ error: 'bad action' }, 400);
+        await setSetting(env, 'blocked_words', next.join('\n'));
+        overviewCache = { at: 0, s: null };
+        return json({ ok: true, words: next });
+      } catch (e) { snapNote(); return dbDown(); }
+    }
+
     if (path === '/api/admin/settings' && request.method === 'POST') {
       const allowed = ['welcome_on', 'per_page', 'protect_content', 'notify_new'];
       try {
@@ -2985,4 +3036,4 @@ async function handleFetch(request, env, ctx) {
     return json({ error: 'not found' }, 404, false);
 }
 
-export { volInfo, volSort, smartQueries, stripLeadingBookWord };
+export { volInfo, volSort, smartQueries, stripLeadingBookWord, isBlockedQuery };

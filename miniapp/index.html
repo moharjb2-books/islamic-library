@@ -367,13 +367,13 @@ async function doSearch() {
   if (document.getElementById('results')) updateSearchResults(); else render();
   const r = await api(`/api/search?q=${encodeURIComponent(q)}&ext=${state.ext}`);
   if (q !== state.q) return;
-  state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null;
+  state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null; state.blocked = !!r.blocked;
   state.loading = false;
   if (document.getElementById('results')) updateSearchResults(); else render();
 }
 async function loadLatest() {
   const r = await api('/api/latest');
-  state.items = r.items || []; state.hasMore = r.hasMore; state.counts = null; state.suggestions = null; state.external = null; render();
+  state.items = r.items || []; state.hasMore = r.hasMore; state.counts = null; state.suggestions = null; state.external = null; state.blocked = false; render();
 }
 async function loadFavs() {
   const r = await api('/api/favs');
@@ -468,6 +468,7 @@ function resultsHtml() {
       // latest list means the request failed or came back empty, so say that.
       return `<div class="empty"><span class="big">📚</span>تعذّر تحميل القائمة الآن.<br>اسحب للتحديث أو ابحث باسم الكتاب.</div>`;
     }
+    if (state.blocked) return `<div class="empty"><span class="big">🚫</span>غير متوفر</div>`;
     const sugHtml = (state.suggestions && state.suggestions.length)
       ? `<div class="sug"><div class="sug-lbl">هل تقصد:</div>
         ${state.suggestions.map((g, i) => `<button onclick="pickSug(${i})">🔎 ${g.title.replace(/</g, '&lt;')}</button>`).join('')}
@@ -581,6 +582,30 @@ async function loadAdmin() {
   renderAdmin();
 }
 
+function blockedHtml(txt) {
+  const ws = String(txt || '').split('\n').map(x => x.trim()).filter(Boolean);
+  if (!ws.length) return '<div class="hint" style="margin-top:8px">لا توجد كلمات محظورة.</div>';
+  return ws.map(w => `<div class="ch-row"><span class="cnt">${esc(w)}</span><button class="btn" style="background:#8a3b2f;padding:6px 12px" data-w="${esc(w)}" onclick="rmBlocked(this.dataset.w)">حذف</button></div>`).join('');
+}
+function setBlockedUi(words) {
+  state.admin.settings = state.admin.settings || {};
+  state.admin.settings.blocked_words = words.join('\n');
+  const el = document.getElementById('blockedList');
+  if (el) el.innerHTML = blockedHtml(state.admin.settings.blocked_words);
+}
+window.addBlocked = async function() {
+  const inp = document.getElementById('newBlocked');
+  const v = inp.value.trim();
+  if (!v) return toast('اكتب الكلمة أولًا');
+  const r = await api('/api/admin/blocked', { method: 'POST', data: { action: 'add', word: v } });
+  if (r.error) return toast(r.message || 'تعذّرت الإضافة');
+  inp.value = ''; setBlockedUi(r.words || []); toast('أضيفت الكلمة');
+};
+window.rmBlocked = async function(w) {
+  const r = await api('/api/admin/blocked', { method: 'POST', data: { action: 'remove', word: w } });
+  if (r.error) return toast(r.message || 'تعذّر الحذف');
+  setBlockedUi(r.words || []); toast('حُذفت الكلمة');
+};
 function renderAdmin() {
   const a = state.admin;
   const s = a.settings || {};
@@ -668,6 +693,12 @@ function renderAdmin() {
     </div>
     <div id="bcInfo" class="hint" style="margin-top:8px"></div>
     <div id="bcList"></div>
+  </div>
+
+  <div class="panel"><h2>🚫 كلمات محظورة</h2>
+    <div class="hint">أي مستخدم يبحث بكلمة منها يرد عليه البوت بـ«غير متوفر».</div>
+    <div class="row"><input id="newBlocked" placeholder="اكتب الكلمة أو العبارة" style="flex:1" onkeydown="if(event.key==='Enter')addBlocked()"><button class="btn" onclick="addBlocked()">إضافة</button></div>
+    <div id="blockedList">${blockedHtml(s.blocked_words)}</div>
   </div>
 
   <div class="panel"><h2>⚙ إعدادات البوت</h2>
