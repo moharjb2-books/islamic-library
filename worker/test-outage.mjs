@@ -134,6 +134,7 @@ const env = {
   BOT_TOKEN: 'TEST_TOKEN',
   INGEST_SECRET: 'ingest123',
   WEBHOOK_SECRET: 'wh123',
+  ALLOW_LEGACY_WEBHOOK: '1',  // tests drive the legacy path directly
   ADMIN_SETUP_CODE: 'setup123',
   MINIAPP_URL: 'http://miniapp.local/',
   BOT_USERNAME: 'ISLAMIC_BOOKS_LIBbot',

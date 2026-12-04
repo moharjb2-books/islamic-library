@@ -220,6 +220,12 @@ state.isAdminView = params.get('admin') === '1';
 const EXT_LABELS = { all: 'الكل', pdf: 'PDF', epub: 'EPUB', docx: 'Word', audio: 'صوتي' };
 const LETTER_COLORS = ['#1d2a4d', '#b05c34', '#3f5f4a', '#8a6b1f', '#5b4a6e', '#2f5d6e'];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Values interpolated into an inline handler sit in a JS string literal inside
+// an HTML attribute: HTML-escaping alone is not enough, because the parser
+// decodes &#39; back into a quote before the JS runs. Escape for JS first.
+const jsStr = s => esc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, '\\x27'));
+// Only real web links may reach openLink/window.open: never javascript: or data:.
+const safeUrl = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
 
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -431,14 +437,14 @@ function extLinksHtml(q) {
   return `<div class="sug"><div class="sug-lbl">🔗 بحث خارجي (مكتبات سنّية موثوقة):</div>`
     + links.map(([t, u]) => `<button onclick="openExtLib('${u}')">${t}</button>`).join('') + `</div>`;
 }
-window.openExtLib = function(u) { if (tg && tg.openLink) tg.openLink(u); else window.open(u, '_blank'); };
+window.openExtLib = function(u) { const v = safeUrl(u); if (!v) return toast('رابط غير صالح'); if (tg && tg.openLink) tg.openLink(v); else window.open(v, '_blank'); };
 
 // External books render as the same card shape as channel books,
 // with just the site name where channel books show @channel.
 const EXT_SRC_LABEL = { aj: '@aljam3.com', kb: '@ketabonline.com', wq: '@waqfeya.net' };
 function extCardHtml(e2) {
   const size = e2.sizeMb ? e2.sizeMb + ' MB' : '';
-  const url = String(e2.url).replace(/'/g, '%27');
+  const url = jsStr(safeUrl(e2.url));
   return `<div class="card">
     <div class="info">
       <h3>${esc(e2.title)}</h3>
@@ -448,7 +454,7 @@ function extCardHtml(e2) {
         <span class="tag ext">${esc(e2.kind || 'رابط')}</span>
         ${size ? `<span class="tag size">${esc(size)}</span>` : ''}
       </div>
-      <button class="dl" onclick="openExtLib('${url}')">⬇ تحميل</button>
+      ${url ? `<button class="dl" onclick="openExtLib(\'${url}\')">⬇ تحميل</button>` : ''}
     </div>
     <div class="letter" style="background:${colorFor(e2.title)}">${esc(letterFor(e2.title))}</div>
   </div>`;
@@ -471,7 +477,7 @@ function resultsHtml() {
     if (state.blocked) return `<div class="empty"><span class="big">🚫</span>غير متوفر</div>`;
     const sugHtml = (state.suggestions && state.suggestions.length)
       ? `<div class="sug"><div class="sug-lbl">هل تقصد:</div>
-        ${state.suggestions.map((g, i) => `<button onclick="pickSug(${i})">🔎 ${g.title.replace(/</g, '&lt;')}</button>`).join('')}
+        ${state.suggestions.map((g, i) => `<button onclick="pickSug(${i})">🔎 ${esc(g.title)}</button>`).join('')}
         </div>`
       : '<br>جرّب اسمًا أقصر أو جزءًا منه.';
     const extList = extCardsHtml();
@@ -651,8 +657,8 @@ function renderAdmin() {
 
   <div class="panel"><h2>المصادر المفهرسة</h2>
     ${a.channels.length ? a.channels.map(c => `<div class="ch-row">
-      <button class="x" onclick="rmChannel('${esc(c.username)}')">✕</button>
-      <label class="switch"><input type="checkbox" ${c.active ? 'checked' : ''} onchange="toggleChannel('${esc(c.username)}', this.checked)"><span class="sl"></span></label>
+      <button class="x" onclick="rmChannel('${jsStr(c.username)}')">✕</button>
+      <label class="switch"><input type="checkbox" ${c.active ? 'checked' : ''} onchange="toggleChannel('${jsStr(c.username)}', this.checked)"><span class="sl"></span></label>
       <span class="cnt">${(c.file_count || 0).toLocaleString('ar-EG')} ملف</span>
       <span class="who"><span class="dot ${c.active ? 'g' : 'r'}"></span>@${esc(c.username)}</span>
     </div>`).join('') : '<div class="hint">لا مصادر بعد.</div>'}
@@ -664,8 +670,8 @@ function renderAdmin() {
       <input id="newForced" placeholder="@channel" style="direction:ltr">
     </div>
     ${(a.forced || []).map(c => `<div class="ch-row">
-      <button class="x" onclick="rmForced('${esc(c.username)}')">✕</button>
-      <label class="switch"><input type="checkbox" ${c.active ? 'checked' : ''} onchange="toggleForced('${esc(c.username)}', this.checked)"><span class="sl"></span></label>
+      <button class="x" onclick="rmForced('${jsStr(c.username)}')">✕</button>
+      <label class="switch"><input type="checkbox" ${c.active ? 'checked' : ''} onchange="toggleForced('${jsStr(c.username)}', this.checked)"><span class="sl"></span></label>
       <span class="who"><span class="dot ${c.active ? 'g' : 'r'}"></span>@${esc(c.username)}</span>
     </div>`).join('')}
   </div>
@@ -678,7 +684,7 @@ function renderAdmin() {
     </div>
     <div class="ch-row"><span class="cnt">المالك</span><span class="who">👑 ${esc(a.owner_id)}</span></div>
     ${(a.admins || []).filter(m => String(m.user_id) !== String(a.owner_id)).map(m => `<div class="ch-row">
-      <button class="x" onclick="rmAdmin('${m.user_id}')">✕</button>
+      <button class="x" onclick="rmAdmin('${jsStr(m.user_id)}')">✕</button>
       <span class="cnt">${esc(m.first_name || '')}</span>
       <span class="who">${m.username ? '@' + esc(m.username) : m.user_id}</span>
     </div>`).join('')}

@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261127e';
+const APP_VERSION = '20261204a';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -1279,6 +1279,10 @@ async function validateInitData(env, initData) {
     const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(dataCheck));
     const sig = [...new Uint8Array(sigBuf)].map(b => b.toString(16).padStart(2, '0')).join('');
     if (sig !== hash) return null;
+    // A signed initData never expires by itself: without this an old (leaked,
+    // logged or shared) string would stay a valid admin session forever.
+    const authDate = parseInt(params.get('auth_date') || '0', 10) || 0;
+    if (!authDate || Math.abs(Math.floor(Date.now() / 1000) - authDate) > 86400) return null;
     const user = JSON.parse(params.get('user') || 'null');
     return user;
   } catch (e) { return null; }
@@ -1996,6 +2000,15 @@ async function handleUpdate(env, update, ctx2) {
     // Document forwarded/sent to the bot in private: cache file_id
     const doc = msg.document || msg.audio || msg.video;
     if (doc && msg.chat.type === 'private') {
+      // Owner and admins only. This writes straight into the public catalog, so
+      // an open path lets any stranger add (or poison) books for every user.
+      if (!isOwner(env, from.id) && !(await isAdmin(env, settings, from.id))) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: '📥 استلمت الملف. إضافة الكتب للمكتبة تحتاج صلاحية مشرف.\nتقدر تبحث عن الكتاب بالاسم في البوت.',
+        });
+        return;
+      }
       const fwd = msg.forward_from_chat && msg.forward_from_chat.username
         ? msg.forward_from_chat.username.toLowerCase() : '';
       const title = doc.file_name || msg.caption || 'ملف';
@@ -2052,7 +2065,9 @@ async function handleUpdate(env, update, ctx2) {
     if (text.startsWith('/start')) {
       const param = text.split(' ')[1] || '';
       // Admin claim: /start admin_<code>
-      if (param === 'admin_' + env.ADMIN_SETUP_CODE) {
+      // Admin claim: /start admin_<code>. Refuse when no code is configured:
+      // otherwise the literal word "undefined" would grant admin to anyone.
+      if (env.ADMIN_SETUP_CODE && secretEq(param, 'admin_' + env.ADMIN_SETUP_CODE)) {
         await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE user_id = ?').bind(from.id).run();
         const ids = (settings.admin_ids || '').split(',').map(x => x.trim()).filter(Boolean);
         if (!ids.includes(String(from.id))) {
@@ -2496,13 +2511,62 @@ function json(data, status = 200, cors = true) {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
+      // Never let a browser sniff a JSON body into HTML, and never send the
+      // Mini App URL (which carries initData) as a referrer to any other site.
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
       ...(cors ? {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'content-type,authorization',
+        'access-control-allow-headers': 'content-type,authorization,x-telegram-bot-api-secret-token',
       } : {}),
     },
   });
+}
+
+// ---------- webhook authentication ----------
+// Telegram is the only legitimate writer of updates, and every update is
+// handled as whoever its `from.id` claims to be, so the webhook URL alone must
+// never be enough: anyone holding it could forge an update as the owner.
+// The path carries a hash of the worker secrets (not the secrets themselves)
+// and every update must also carry Telegram's secret_token header.
+let _whAuth = null;
+async function sha40(tag, a, b) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(tag + '|' + a + '|' + b));
+  return [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 40);
+}
+async function webhookAuth(env) {
+  if (!env.WEBHOOK_SECRET || !env.BOT_TOKEN) return null;  // fail closed
+  if (_whAuth && _whAuth.s === env.WEBHOOK_SECRET) return _whAuth;
+  const path = '/tg/' + await sha40('wh', env.WEBHOOK_SECRET, env.BOT_TOKEN);
+  const token = await sha40('st', env.WEBHOOK_SECRET, env.BOT_TOKEN);
+  _whAuth = { s: env.WEBHOOK_SECRET, path, token };
+  return _whAuth;
+}
+function secretEq(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+// Public /api/search runs real work on every cache miss. A script looping
+// unique queries can burn CPU and D1 reads, so misses are counted per IP in a
+// 10-minute window. Fail open: the counter must never break a real search.
+async function tooManySearches(request, max = 150) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return false;
+    const ip = request.headers.get('cf-connecting-ip') || '';
+    if (!ip) return false;
+    const win = Math.floor(Date.now() / 600000);
+    const key = new Request('https://ratelimit.internal/search/' + encodeURIComponent(ip) + '/' + win);
+    let n = 0;
+    const hit = await caches.default.match(key);
+    if (hit) { try { n = (await hit.json()).n || 0; } catch (e) { n = 0; } }
+    n++;
+    await caches.default.put(key, new Response(JSON.stringify({ n }), { headers: { 'cache-control': 'max-age=600' } }));
+    return n > max;
+  } catch (e) { return false; }
 }
 
 async function apiUser(env, request, body) {
@@ -2555,6 +2619,12 @@ async function handleApi(env, request, path, ctx2) {
       ? new Request('https://searchcache.internal/' + encodeURIComponent('v35|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
+    }
+    // Only the expensive path is counted: a script looping unique queries can
+    // otherwise burn CPU and D1 reads. Real users stay far below the limit.
+    if (await tooManySearches(request)) {
+      return json({ items: [], hasMore: false, next: null, counts: null, suggestions: null, external: [],
+        error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
     }
     const tSearch = Date.now();
     let usedQ = q;
@@ -2884,7 +2954,8 @@ function publicFile(f) {
 // ---------- crawler ingest ----------
 async function handleIngest(env, request) {
   const auth = request.headers.get('authorization') || '';
-  if (auth !== 'Bearer ' + env.INGEST_SECRET) return json({ error: 'unauthorized' }, 401, false);
+  // Fail closed: without a configured secret, "Bearer undefined" must not pass.
+  if (!env.INGEST_SECRET || !secretEq(auth, 'Bearer ' + env.INGEST_SECRET)) return json({ error: 'unauthorized' }, 401, false);
   const url = new URL(request.url);
 
   if (request.method === 'GET' && url.pathname === '/ingest/export-jobs') {
@@ -2966,7 +3037,9 @@ export default {
     try {
       return await handleFetch(request, env, ctx);
     } catch (e) {
-      return json({ error: 'internal', detail: String((e && e.stack) || e).slice(0, 400) }, 500);
+      // Log the detail, never ship a stack trace to the caller.
+      console.error('fetch failed:', (e && e.stack) || e);
+      return json({ error: 'internal' }, 500, false);
     }
   },
 };
@@ -3030,12 +3103,17 @@ async function handleFetch(request, env, ctx) {
         const wh = await tg(env, 'getWebhookInfo', {});
         const r = wh && wh.result;
         out.webhook = r ? {
-          url: r.url || '', pending_update_count: r.pending_update_count || 0,
-          last_error_date: r.last_error_date || null, last_error_message: r.last_error_message || null,
+          // The webhook URL is the bot's update endpoint: report only where it
+          // lives, never the secret path (this endpoint's key is in a public repo).
+          url: String(r.url || '').replace(/\/tg\/[^/]+$/, '/tg/***'),
+          pending_update_count: r.pending_update_count || 0,
+          last_error_date: r.last_error_date || null,
+          last_error_message: r.last_error_message || null,
           max_connections: r.max_connections || null,
         } : { error: 'no_result' };
       } catch (e) { out.webhook = { error: String((e && e.message) || e).slice(0, 200) }; }
-      out.search = { last_ms: lastSearch.ms, last_at: lastSearch.at, q: lastSearch.q, results: lastSearch.results, base: snapOn ? 'd1_down_snapshot_only' : 'snapshot', d1_down: snapOn };
+      // No `q`: the last query belongs to a user, not to a health report.
+      out.search = { last_ms: lastSearch.ms, last_at: lastSearch.at, results: lastSearch.results, base: snapOn ? 'd1_down_snapshot_only' : 'snapshot', d1_down: snapOn };
       try {
         const meta = await snapMeta();
         out.catalog = { files: meta.files || 0, channels: meta.channels || 0, generated_at: meta.generated_at || 0, chunks: meta.chunks || 0 };
@@ -3045,7 +3123,13 @@ async function handleFetch(request, env, ctx) {
       return json(out, 200, false);
     }
 
-    if (path === `/tg/${env.WEBHOOK_SECRET}` && request.method === 'POST') {
+    const wa = await webhookAuth(env);
+    const isNewHook = Boolean(wa) && path === wa.path;
+    const isLegacyHook = Boolean(env.WEBHOOK_SECRET) && path === `/tg/${env.WEBHOOK_SECRET}`
+      && env.ALLOW_LEGACY_WEBHOOK === '1';  // transition only; off in production
+    if (request.method === 'POST' && (isNewHook || isLegacyHook)) {
+      const hdr = request.headers.get('x-telegram-bot-api-secret-token') || '';
+      if (!(isNewHook && secretEq(hdr, wa.token)) && !isLegacyHook) return json({ ok: false }, 401, false);
       const update = await request.json().catch(() => null);
       if (update) ctx.waitUntil(handleUpdate(env, update, ctx).catch(async e => {
         console.error('handleUpdate failed:', (e && e.stack) || e);
