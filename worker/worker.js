@@ -1176,11 +1176,18 @@ async function tg(env, method, body) {
 // Owner inbox mirror: every message users send the bot (private chats, and
 // group search queries) is copied to the owner's own chat with the bot,
 // with sender identity. Fire-and-forget; never blocks or breaks replies.
+const ownerNoticeAt = new Map();  // sender id -> last owner notice
 async function notifyOwnerMsg(env, msg, kind) {
   try {
     if (!env.OWNER_ID) return;
     const from = msg.from || {};
     if (String(from.id) === String(env.OWNER_ID)) return;
+    // A stranger must not be able to flood the owner's inbox: one notice per
+    // sender per 30s still shows what people send.
+    const nowN = Date.now();
+    if (nowN - (ownerNoticeAt.get(from.id) || 0) < 30000) return;
+    if (ownerNoticeAt.size > 5000) ownerNoticeAt.clear();
+    ownerNoticeAt.set(from.id, nowN);
     const who = [from.first_name, from.last_name].filter(Boolean).join(' ')
       || (msg.sender_chat && msg.sender_chat.title) || 'مجهول';
     const un = from.username ? ` @${from.username}` : '';
@@ -2553,13 +2560,11 @@ function secretEq(a, b) {
 // Public /api/search runs real work on every cache miss. A script looping
 // unique queries can burn CPU and D1 reads, so misses are counted per IP in a
 // 10-minute window. Fail open: the counter must never break a real search.
-async function tooManySearches(request, max = 150) {
+async function bumpCounter(bucket, id, max) {
   try {
-    if (typeof caches === 'undefined' || !caches.default) return false;
-    const ip = request.headers.get('cf-connecting-ip') || '';
-    if (!ip) return false;
+    if (typeof caches === 'undefined' || !caches.default || !id) return false;
     const win = Math.floor(Date.now() / 600000);
-    const key = new Request('https://ratelimit.internal/search/' + encodeURIComponent(ip) + '/' + win);
+    const key = new Request('https://ratelimit.internal/' + bucket + '/' + encodeURIComponent(id) + '/' + win);
     let n = 0;
     const hit = await caches.default.match(key);
     if (hit) { try { n = (await hit.json()).n || 0; } catch (e) { n = 0; } }
@@ -2567,6 +2572,9 @@ async function tooManySearches(request, max = 150) {
     await caches.default.put(key, new Response(JSON.stringify({ n }), { headers: { 'cache-control': 'max-age=600' } }));
     return n > max;
   } catch (e) { return false; }
+}
+function tooManySearches(request, max = 150) {
+  return bumpCounter('search', request.headers.get('cf-connecting-ip') || '', max);
 }
 
 async function apiUser(env, request, body) {
@@ -2682,6 +2690,11 @@ async function handleApi(env, request, path, ctx2) {
     if (!user) return json({ error: 'unauthorized' }, 401);
     const fid = parseInt(body.file_id, 10);
     if (!fid) return json({ error: 'bad file_id' }, 400);
+    // Every favorite is a D1 write: an unthrottled loop could eat the whole
+    // daily write budget and stop the crawler and the control panel.
+    if (await bumpCounter('fav', user.id, 60)) {
+      return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
+    }
     try {
       if (body.on) {
         await env.DB.prepare('INSERT OR IGNORE INTO favorites(user_id, file_id) VALUES(?,?)').bind(user.id, fid).run();
