@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261204a';
+const APP_VERSION = '20261204b';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2007,12 +2007,44 @@ async function handleUpdate(env, update, ctx2) {
     // Document forwarded/sent to the bot in private: cache file_id
     const doc = msg.document || msg.audio || msg.video;
     if (doc && msg.chat.type === 'private') {
-      // Owner and admins only. This writes straight into the public catalog, so
-      // an open path lets any stranger add (or poison) books for every user.
+      // Owner and admins go straight into the catalog. Everyone else goes to a
+      // review queue: an open path would let a stranger put a file (or malware)
+      // in front of every user.
       if (!isOwner(env, from.id) && !(await isAdmin(env, settings, from.id))) {
+        const fwd0 = msg.forward_from_chat && msg.forward_from_chat.username
+          ? msg.forward_from_chat.username.toLowerCase() : '';
+        const title0 = doc.file_name || msg.caption || 'ملف';
+        const extP = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
+        const authorP = extractAuthor(title0, msg.caption) || '';
+        const shown = title0.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+        if (!isBookExt(extP) && !isAudioExt(extP)) {
+          await tg(env, 'sendMessage', {
+            chat_id: chatId,
+            text: '📥 الملفات المقبولة للمكتبة: PDF، EPUB، Word، أو ملف صوتي.\nابعت الكتاب بصيغة من دول وأنا أعرضه على المشرف.',
+          });
+          return;
+        }
+        if (await bumpCounter('submit', from.id, 20)) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⏳ وصلتنا ملفات كثيرة من حسابك دلوقتي. جرّب تاني بعد شوية.' });
+          return;
+        }
+        let queued = false;
+        try {
+          await withPendingTable(env, () => env.DB.prepare(
+            `INSERT INTO pending_files(user_id, user_name, title, title_norm, file_name, author, author_norm, ext, size_bytes, file_id, channel, message_id)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
+          ).bind(
+            from.id, String([from.first_name, from.last_name].filter(Boolean).join(' ') || '').slice(0, 80),
+            title0, norm(title0), String(doc.file_name || '').slice(0, 500), authorP, norm(authorP),
+            extP, Number(doc.file_size) || 0, String(doc.file_id || ''), fwd0, Number(msg.forward_from_message_id) || 0
+          ).run());
+          queued = true;
+        } catch (e) { console.error('pending insert failed:', (e && e.message) || e); }
         await tg(env, 'sendMessage', {
           chat_id: chatId,
-          text: '📥 استلمت الملف. إضافة الكتب للمكتبة تحتاج صلاحية مشرف.\nتقدر تبحث عن الكتاب بالاسم في البوت.',
+          text: queued
+            ? `📥 استلمت «${shown}».\nكتابك قيد المراجعة، وهيتضاف للمكتبة بعد موافقة المشرف.`
+            : '📥 استلمت الملف، بس التسجيل مش متاح دلوقتي. ابعت تاني بعد شوية من فضلك.',
         });
         return;
       }
@@ -2433,6 +2465,46 @@ function extractAuthor(title, caption) {
   return m ? m[1].trim() : '';
 }
 
+// ---------- pending submissions (user-uploaded books) ----------
+// A stranger's upload never touches the public catalog: it waits here until an
+// admin accepts it. Created lazily (only when a query says the table is
+// missing) so the live DB pays no DDL cost on deploy.
+const PENDING_DDL = `CREATE TABLE IF NOT EXISTS pending_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    user_name TEXT DEFAULT '',
+    title TEXT NOT NULL,
+    title_norm TEXT NOT NULL,
+    file_name TEXT DEFAULT '',
+    author TEXT DEFAULT '',
+    author_norm TEXT DEFAULT '',
+    ext TEXT DEFAULT '',
+    size_bytes INTEGER DEFAULT 0,
+    file_id TEXT NOT NULL,
+    channel TEXT DEFAULT '',
+    message_id INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'pending',
+    created_at INTEGER DEFAULT (unixepoch()),
+    decided_at INTEGER DEFAULT 0,
+    decided_by INTEGER DEFAULT 0
+  )`;
+const PENDING_IDX = 'CREATE INDEX IF NOT EXISTS idx_pending_status ON pending_files(status, id DESC)';
+let pendingReady = false;
+async function withPendingTable(env, fn) {
+  if (pendingReady) return fn();
+  try {
+    const r = await fn();
+    pendingReady = true;
+    return r;
+  } catch (e) {
+    if (!/no such table/i.test(String((e && e.message) || e))) throw e;
+    await env.DB.prepare(PENDING_DDL).run();
+    await env.DB.prepare(PENDING_IDX).run();
+    pendingReady = true;
+    return fn();
+  }
+}
+
 async function upsertFile(env, f) {
   const r = await env.DB.prepare(
     `INSERT INTO files(title, title_norm, file_name, author, author_norm, ext, size_bytes, channel, message_id, link, file_id, delivery)
@@ -2737,7 +2809,7 @@ async function handleApi(env, request, path, ctx2) {
           files: meta.files || 0, users: 0, users_today: 0, active_today: 0,
           searches_total: 0, searches_today: 0, searches_no_result: 0,
           channels: [], forced: forcedNames.map(u => ({ username: u, active: 1 })),
-          settings, db_down: true, notice: ADMIN_DB_NOTICE,
+          pending: 0, settings, db_down: true, notice: ADMIN_DB_NOTICE,
         };
       };
       if (snapOn && !snapMaybeProbe()) {
@@ -2749,7 +2821,7 @@ async function handleApi(env, request, path, ctx2) {
         // One parallel bounded batch: 9 sequential unbounded COUNTs used to
         // take seconds each on a slow or capped DB.
         const one = (sql) => withTimeout(env.DB.prepare(sql).first(), 1500);
-        const [files, users, usersToday, activeToday, searchesTotal, chans, forced] = await Promise.all([
+        const [files, users, usersToday, activeToday, searchesTotal, chans, forced, pend] = await Promise.all([
           withTimeout(d1FilesCount(env).then(c => ({ c })), 1500),
           one('SELECT COUNT(*) AS c FROM users'),
           one("SELECT COUNT(*) AS c FROM users WHERE first_seen >= unixepoch('now','start of day')"),
@@ -2757,6 +2829,8 @@ async function handleApi(env, request, path, ctx2) {
           one('SELECT COUNT(*) AS c FROM searches'),
           withTimeout(env.DB.prepare('SELECT * FROM channels ORDER BY added_at DESC').all(), 1500),
           withTimeout(env.DB.prepare('SELECT * FROM forced_channels ORDER BY username').all(), 1500),
+          withPendingTable(env, () => env.DB.prepare("SELECT COUNT(*) AS c FROM pending_files WHERE status = 'pending'").first())
+            .catch(() => ({ c: 0 })),
         ]);
         const ss = (await searchStatsRow(env)) || {};
         const sameDay = ss.day === utcDay();
@@ -2767,6 +2841,7 @@ async function handleApi(env, request, path, ctx2) {
           searches_today: sameDay ? (ss.n || 0) : 0,
           searches_no_result: ss.zero || 0,
           write_budget: { used: await writeUsed(env), cap: D1_WRITE_CAP, limit: WRITE_BUDGET },
+          pending: (pend && pend.c) || 0,
           channels: chans.results || [], forced: forced.results || [], settings,
         };
         snapRecovered();
@@ -2788,6 +2863,52 @@ async function handleApi(env, request, path, ctx2) {
         ).all();
         return json({ users: rows.results || [] });
       } catch (e) { snapNote(); return json({ users: [], db_down: true, notice: ADMIN_DB_NOTICE }); }
+    }
+
+    // Review queue for user-submitted books. Nothing here is in the public
+    // index: approve copies it into files (delivery=file_id), reject drops it.
+    if (path === '/api/admin/pending') {
+      if (request.method === 'GET') {
+        if (snapOn && !snapMaybeProbe()) return json({ items: [], db_down: true, notice: ADMIN_DB_NOTICE });
+        try {
+          const rows = await withPendingTable(env, () => env.DB.prepare(
+            "SELECT id, user_id, user_name, title, file_name, ext, size_bytes, created_at FROM pending_files WHERE status = 'pending' ORDER BY id DESC LIMIT 100"
+          ).all());
+          return json({ items: rows.results || [] });
+        } catch (e) { snapNote(); return json({ items: [], db_down: true, notice: ADMIN_DB_NOTICE }); }
+      }
+      const pid = parseInt(body.id, 10);
+      const action = String(body.action || '');
+      if (!pid || (action !== 'approve' && action !== 'reject')) return json({ error: 'bad request' }, 400);
+      try {
+        const row = await withPendingTable(env, () => env.DB.prepare(
+          "SELECT * FROM pending_files WHERE id = ? AND status = 'pending'"
+        ).bind(pid).first());
+        if (!row) return json({ error: 'not_found', message: 'الطلب غير موجود أو تمت معالجته.' }, 404);
+        const shown = String(row.title || '').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+        if (action === 'approve') {
+          if (!row.file_id) return json({ error: 'no_file' }, 400);
+          await upsertFile(env, {
+            title: row.title, file_name: row.file_name || '', author: row.author || '',
+            ext: row.ext || '', size_bytes: Number(row.size_bytes) || 0,
+            channel: '', message_id: 0, link: '', file_id: row.file_id, delivery: 'file_id',
+          });
+        }
+        await env.DB.prepare(
+          "UPDATE pending_files SET status = ?, decided_at = unixepoch(), decided_by = ? WHERE id = ?"
+        ).bind(action === 'approve' ? 'approved' : 'rejected', user.id, pid).run();
+        if (row.user_id) {
+          try {
+            await tg(env, 'sendMessage', {
+              chat_id: row.user_id,
+              text: action === 'approve'
+                ? `✅ تمت الموافقة على كتابك «${shown}». بقى في المكتبة، ابحث عنه باسمه.`
+                : `❌ لم يُقبل كتابك «${shown}» للمكتبة. شكرًا لمساهمتك.`,
+            });
+          } catch (e) {}
+        }
+        return json({ ok: true });
+      } catch (e) { snapNote(); return dbDown(); }
     }
 
     if (path === '/api/admin/searches') {

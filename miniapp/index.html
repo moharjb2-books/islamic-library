@@ -576,11 +576,12 @@ async function loadAdmin() {
   state.admin = r;
   // Load the secondary panels in parallel: sequential round trips made the
   // panel take several seconds on mobile.
-  const jobs = [api('/api/admin/searches?limit=60'), api('/api/admin/users')];
+  const jobs = [api('/api/admin/searches?limit=60'), api('/api/admin/users'), api('/api/admin/pending')];
   if (state.me && state.me.is_owner) jobs.push(api('/api/admin/admins'));
-  const [sr, ur, a] = await Promise.all(jobs);
+  const [sr, ur, pr, a] = await Promise.all(jobs);
   state.admin.searches = (sr && sr.searches) || [];
   state.admin.usersList = (ur && ur.users) || [];
+  state.admin.pendingList = (pr && pr.items) || [];
   if (a && !a.error) {
     state.admin.admins = a.admins || [];
     state.admin.owner_id = a.owner_id || '';
@@ -620,6 +621,16 @@ function renderAdmin() {
   <div class="admin-hero"><h1>لوحة التحكم</h1>
     <div class="sub">${a.files.toLocaleString('ar-EG')} ملف · ${a.users.toLocaleString('ar-EG')} مستخدم · ${a.channels.length} مصدر</div></div>
   ${a.db_down ? `<div class="panel" style="border:1px solid #d4af37;background:#fff8e1"><p style="margin:0">${esc(a.notice || '')}</p></div>` : ''}
+
+  <div class="panel"><h2>📥 بانتظار الموافقة${a.pending ? ` (${a.pending})` : ''}</h2>
+    <div class="hint">كتب أرسلها مستخدمون. ما تظهرش في البحث غير بعد ما تقبلها.</div>
+    ${(a.pendingList || []).length ? a.pendingList.map(p2 => `<div class="ch-row">
+      <button class="x" style="background:#8a3b2f" onclick="decidePending(${jsStr(p2.id)}, 'reject')">✕</button>
+      <button class="btn" style="padding:6px 12px" onclick="decidePending(${jsStr(p2.id)}, 'approve')">قبول</button>
+      <span class="cnt">${esc(String(p2.ext || '').toUpperCase())}${p2.size_bytes ? ' · ' + (p2.size_bytes / 1048576).toFixed(1) + ' MB' : ''}</span>
+      <span class="who">${esc(p2.title)}${p2.user_name ? ` — ${esc(p2.user_name)}` : ''}</span>
+    </div>`).join('') : '<div class="hint">لا كتب بانتظار المراجعة.</div>'}
+  </div>
 
   <div class="panel"><h2>📊 الإحصائيات</h2>
     <div class="ch-row"><span class="cnt">الإجمالي</span><span class="who">${(a.users || 0).toLocaleString('ar-EG')} مستخدم</span></div>
@@ -738,6 +749,13 @@ window.rmChannel = async function(u) {
   if (r.error) return toast(r.message || 'تعذّر الحذف');
   toast('حُذف المصدر'); loadAdmin();
 };
+window.decidePending = async function(id, action) {
+  const r = await api('/api/admin/pending', { method: 'POST', data: { id: Number(id), action } });
+  if (r.error) return toast(r.message || 'تعذّر تنفيذ الطلب');
+  toast(action === 'approve' ? '✅ تمت الإضافة للمكتبة' : 'تم الرفض');
+  await loadAdmin();
+};
+
 window.toggleChannel = async function(u, on) {
   const r = await api('/api/admin/channel-toggle', { method: 'POST', data: { username: u, active: on } });
   if (r.error) return toast(r.message || 'تعذّر التحديث');

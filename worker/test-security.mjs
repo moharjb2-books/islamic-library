@@ -64,6 +64,18 @@ function baseEnv(extra = {}) {
   };
 }
 
+function signInit(userId, authDate = Math.floor(Date.now() / 1000)) {
+  const params = new URLSearchParams();
+  params.set('auth_date', String(authDate));
+  params.set('query_id', 'AAE');
+  params.set('user', JSON.stringify({ id: userId, first_name: 'T' }));
+  const pairs = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort();
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(TOKEN).digest();
+  const hash = crypto.createHmac('sha256', secretKey).update(pairs.join('\n')).digest('hex');
+  params.set('hash', hash);
+  return params.toString();
+}
+
 const sha40 = (tag) => crypto.createHash('sha256').update(tag + '|' + SECRET + '|' + TOKEN).digest('hex').slice(0, 40);
 const HOOK_PATH = '/tg/' + sha40('wh');
 const HOOK_TOKEN = sha40('st');
@@ -135,17 +147,7 @@ const startUpdate = (id = 1) => ({
 
 // ---- 4. initData freshness ----
 {
-  const sign = (authDate) => {
-    const params = new URLSearchParams();
-    params.set('auth_date', String(authDate));
-    params.set('query_id', 'AAE');
-    params.set('user', JSON.stringify({ id: Number(OWNER_ID), first_name: 'O' }));
-    const pairs = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort();
-    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(TOKEN).digest();
-    const hash = crypto.createHmac('sha256', secretKey).update(pairs.join('\n')).digest('hex');
-    params.set('hash', hash);
-    return params.toString();
-  };
+  const sign = (authDate) => signInit(Number(OWNER_ID), authDate);
   const now = Math.floor(Date.now() / 1000);
   let r;
   const c1 = ctx();
@@ -156,29 +158,54 @@ const startUpdate = (id = 1) => ({
   check('fresh initData is accepted', r.status === 200, 'status ' + r.status);
 }
 
-// ---- 5. only owner/admin can add files to the public catalog ----
+// ---- 5. a stranger's upload goes to review, never into the catalog ----
 {
   const env = baseEnv();
-  const docUpdate = {
-    update_id: 21,
+  const mk = (id, name, from) => ({
+    update_id: id,
     message: {
-      message_id: 21, chat: { id: 12345, type: 'private' }, from: { id: 12345, first_name: 'T' },
-      document: { file_id: 'EVIL', file_name: 'setup.exe', file_size: 100 },
+      message_id: id, chat: { id: from, type: 'private' }, from: { id: from, first_name: 'T' },
+      document: { file_id: 'F' + id, file_name: name, file_size: 100 },
     },
-  };
-  tgCalls.length = 0;
-  await post(HOOK_PATH, docUpdate, { 'x-telegram-bot-api-secret-token': HOOK_TOKEN }, env);
-  const txt = tgCalls.filter(c => c.method === 'sendMessage').map(c => String(c.body.text || '')).join(' | ');
-  check('stranger upload is refused', txt.includes('تحتاج صلاحية مشرف'), txt.slice(0, 200));
-  check('stranger upload is not announced as added', !txt.includes('تم إضافة كتاب'), txt.slice(0, 200));
+  });
 
+  // executables are refused outright
   tgCalls.length = 0;
-  const ownerUpdate = JSON.parse(JSON.stringify(docUpdate));
-  ownerUpdate.message.from.id = Number(OWNER_ID);
-  ownerUpdate.message.chat.id = Number(OWNER_ID);
-  await post(HOOK_PATH, ownerUpdate, { 'x-telegram-bot-api-secret-token': HOOK_TOKEN }, env);
+  await post(HOOK_PATH, mk(21, 'setup.exe', 12345), { 'x-telegram-bot-api-secret-token': HOOK_TOKEN }, env);
+  let txt = tgCalls.filter(c => c.method === 'sendMessage').map(c => String(c.body.text || '')).join(' | ');
+  check('executable upload is refused', txt.includes('الملفات المقبولة'), txt.slice(0, 200));
+
+  // a book from a stranger is queued (or declined if the DB is down), never added
+  tgCalls.length = 0;
+  await post(HOOK_PATH, mk(22, 'كتاب المراجعة.pdf', 12345), { 'x-telegram-bot-api-secret-token': HOOK_TOKEN }, env);
+  txt = tgCalls.filter(c => c.method === 'sendMessage').map(c => String(c.body.text || '')).join(' | ');
+  check('stranger upload never enters the catalog', !txt.includes('تم إضافة كتاب'), txt.slice(0, 200));
+  check('stranger upload is queued for review or declined, never silent',
+    txt.includes('قيد المراجعة') || txt.includes('مش متاح'), txt.slice(0, 200));
+
+  // the owner still goes straight in
+  tgCalls.length = 0;
+  await post(HOOK_PATH, mk(23, 'كتاب المراجعة.pdf', Number(OWNER_ID)), { 'x-telegram-bot-api-secret-token': HOOK_TOKEN }, env);
   const ownerTxt = tgCalls.filter(c => c.method === 'sendMessage').map(c => String(c.body.text || '')).join(' | ');
-  check('owner upload still accepted', !ownerTxt.includes('تحتاج صلاحية مشرف'), ownerTxt.slice(0, 200));
+  check('owner upload skips the queue', !ownerTxt.includes('قيد المراجعة') && !ownerTxt.includes('الملفات المقبولة'), ownerTxt.slice(0, 200));
+}
+
+// ---- 5b. the review queue is admin-only ----
+{
+  let c = ctx();
+  let r = await worker.fetch(new Request('http://local/api/admin/pending'), baseEnv(), c);
+  check('pending queue refuses an anonymous caller', r.status === 401, 'status ' + r.status);
+
+  c = ctx();
+  r = await worker.fetch(new Request('http://local/api/admin/pending?init=' + encodeURIComponent(signInit(4242))), baseEnv(), c);
+  check('pending queue refuses a normal user', r.status === 403, 'status ' + r.status);
+
+  c = ctx();
+  r = await worker.fetch(new Request('http://local/api/admin/pending', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ init: signInit(4242), id: 1, action: 'approve' }),
+  }), baseEnv(), c);
+  check('a normal user cannot approve a book', r.status === 403, 'status ' + r.status);
 }
 
 // ---- 6. health output never carries the webhook secret ----
