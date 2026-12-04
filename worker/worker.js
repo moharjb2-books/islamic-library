@@ -207,9 +207,10 @@ let overviewCache = { at: 0, s: null };
 // Blocked-words policy must survive a D1 outage on a brand-new instance, so a
 // second copy lives in the edge Cache API (written on every change and every
 // good load) and a baked floor in the code is the last resort.
-// BAKED_BLOCKED_WORDS: refresh by redeploy when the owner's list changes
-// (the live list was empty when this floor was created).
-const BAKED_BLOCKED_WORDS = [];
+// BAKED_BLOCKED_WORDS: refresh by redeploy when the owner's list changes.
+// Mirrors the live D1 list as of Dec 4 (normalized: norm() is applied again at
+// compare time, so stored forms are stable).
+const BAKED_BLOCKED_WORDS = ['نهج البلاغه', 'شرح نهج البلاغه', 'مختصر نهج البلاغه'];
 const POLICY_KEY = 'https://policy.internal/blocked_words_v1';
 let policyWrittenFor = null;
 async function policyCachePut(text) {
