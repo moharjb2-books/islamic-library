@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261204b';
+const APP_VERSION = '20261205a';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -1024,7 +1024,7 @@ async function ajSearch(env, q, limit = 3) {
   if (hit && Date.now() - hit.at < 600000) return hit.items;
   const base = env.AJ_API_BASE || 'https://aljam3.com';
   const strip = (s) => String(s || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-  const ua = { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBbot)' };
+  const ua = { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBRbot)' };
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 2000);
   try {
@@ -1090,7 +1090,7 @@ async function kbSearch(env, q, limit = 3) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 2000);
   try {
-    const r = await fetch(u.toString(), { signal: ctrl.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBbot)' } });
+    const r = await fetch(u.toString(), { signal: ctrl.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBRbot)' } });
     const j = await r.json();
     const strip = (s) => String(s || '').replace(/<[^>]+>/g, '').trim();
     const items = ((j && j.data) || [])
@@ -1135,7 +1135,7 @@ async function wqSearch(env, q, limit = 3) {
     const u = new URL(base + '/book/search/' + encodeURIComponent(q));
     u.searchParams.set('page', '1');
     u.searchParams.set('pageSize', '12');
-    const r = await fetch(u.toString(), { signal: ctrl.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBbot)' } });
+    const r = await fetch(u.toString(), { signal: ctrl.signal, headers: { 'user-agent': 'IslamicLibraryBot/1.0 (+https://t.me/ISLAMIC_BOOKS_LIBRbot)' } });
     const j = await r.json();
     const seen = new Set();
     const items = ((j && j.data) || [])
@@ -1874,11 +1874,15 @@ function cardList(items, nameOf) {
 async function deliverFile(env, settings, chatId, file) {
   const protect = settings.protect_content === '1';
   if (file.file_id) {
-    return tg(env, 'sendDocument', {
+    const r = await tg(env, 'sendDocument', {
       chat_id: chatId, document: file.file_id,
       caption: `📕 ${file.title}\n\n📚 @${env.BOT_USERNAME}`,
       protect_content: protect,
     });
+    if (r && r.ok) return r;
+    // A file_id belongs to the bot that received it: after a bot change (or a
+    // revoked token) it is dead, so fall through to a channel copy or the link
+    // instead of failing the download.
   }
   if (file.delivery === 'copy' && file.channel && file.message_id) {
     const r = await tg(env, 'copyMessage', {

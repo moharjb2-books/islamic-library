@@ -1,6 +1,6 @@
 # المكتبة الإسلامية الشاملة
 
-Telegram book-search bot: @ISLAMIC_BOOKS_LIBbot
+Telegram book-search bot: @ISLAMIC_BOOKS_LIBRbot
 
 - `worker/` — Cloudflare Worker: webhook, Mini App API, crawler ingest (D1 storage)
 - `miniapp/` — Telegram Mini App (served via GitHub Pages at /miniapp/)

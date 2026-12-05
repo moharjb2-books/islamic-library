@@ -311,7 +311,7 @@ function cardHtml(f) {
 window.download = function(id, direct) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
   if (direct) {
-    const url = `https://t.me/${'ISLAMIC_BOOKS_LIBbot'}?start=dl_${id}`;
+    const url = `https://t.me/${'ISLAMIC_BOOKS_LIBRbot'}?start=dl_${id}`;
     if (tg) tg.openTelegramLink(url); else window.open(url, '_blank');
     toast('سيصلك الملف في المحادثة مع البوت');
     saveHistory(id);
@@ -563,7 +563,7 @@ function renderSettings() {
     </div>` + navHtml();
 }
 window.openChannel = function() { const u = 'https://t.me/cr_wrr'; tg ? tg.openTelegramLink(u) : window.open(u, '_blank'); };
-window.openBot = function() { const u = 'https://t.me/ISLAMIC_BOOKS_LIBbot'; tg ? tg.openTelegramLink(u) : window.open(u, '_blank'); };
+window.openBot = function() { const u = 'https://t.me/ISLAMIC_BOOKS_LIBRbot'; tg ? tg.openTelegramLink(u) : window.open(u, '_blank'); };
 window.doSearch = doSearch;
 
 /* ================= admin ================= */
