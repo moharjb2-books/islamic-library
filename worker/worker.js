@@ -2130,6 +2130,13 @@ async function handleUpdate(env, update, ctx2) {
         const file = await getFileById(env, id);
         if (file) return deliverFile(env, settings, chatId, file);
       }
+      // Telegram refuses to keep a default web_app menu button on a fresh bot
+      // (getChatMenuButton falls back to "commands"), so give every chat its
+      // own blue "بحث في المكتبة" button the first time it opens the bot.
+      defer(ctx2, tg(env, 'setChatMenuButton', {
+        chat_id: chatId,
+        menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } },
+      }));
       return sendWelcome(env, settings, chatId);
     }
 
