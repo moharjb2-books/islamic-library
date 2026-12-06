@@ -87,7 +87,7 @@ export default {
         ...ROBOTS,
         "content-type": "text/html; charset=utf-8",
         "cache-control": "public, max-age=60",
-        "referrer-policy": "no-referrer",
+        "referrer-policy": "strict-origin-when-cross-origin",
         "x-content-type-options": "nosniff",
       },
     });
