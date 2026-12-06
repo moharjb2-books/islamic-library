@@ -5,20 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101413">
 <meta name="robots" content="noindex, nofollow">
-<title>تلاوات</title>
+<title>تلاوات ودروس</title>
 <style>
   :root { color-scheme: dark; --bg:#101413; --card:#182220; --line:#26332f; --ink:#f2f5f3; --ink2:#9db0a9; --accent:#5fd0a8; }
   * { box-sizing: border-box; }
   html, body { margin:0; padding:0; background:var(--bg); color:var(--ink); }
   body { font-family: -apple-system, "Segoe UI", Roboto, "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, sans-serif; -webkit-text-size-adjust:100%; }
   .wrap { max-width:720px; margin:0 auto; padding:16px 14px 34px; }
-  header h1 { font-size:22px; margin:6px 0 4px; font-weight:700; }
+  h1 { font-size:22px; margin:6px 0 4px; font-weight:700; }
   header p { margin:0 0 14px; color:var(--ink2); font-size:13.5px; line-height:1.65; }
+  h2 { font-size:16px; margin:24px 0 10px; font-weight:700; color:var(--ink); }
   .frame { position:relative; background:#000; border-radius:14px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,.35); }
   video { display:block; width:100%; height:auto; background:#000; }
+  audio { width:100%; display:block; margin-top:4px; }
   .now { margin:10px 2px 0; font-size:13px; color:var(--ink2); min-height:18px; }
   .now b { color:var(--ink); font-weight:600; }
-  .list { list-style:none; margin:16px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
+  .list { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
   .item { display:flex; gap:12px; align-items:center; width:100%; text-align:right; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; color:inherit; font:inherit; cursor:pointer; }
   .item[aria-current="true"] { border-color:var(--accent); }
   .thumb { width:96px; height:54px; border-radius:8px; flex:0 0 auto; display:flex; align-items:center; justify-content:center; color:var(--accent); font-size:15px; background:linear-gradient(135deg,#1b2a26,#22362f); overflow:hidden; }
@@ -31,49 +33,70 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>تلاوات</h1>
-    <p>دوس على التلاوة تشتغل على طول — بث مباشر من غير تحميل.</p>
+    <h1>تلاوات ودروس</h1>
+    <p>دوس على أي عنصر يشتغل على طول — بث مباشر من غير تحميل.</p>
   </header>
 
+  <h2>تلاوات</h2>
   <div class="frame">
     <video id="v" controls playsinline webkit-playsinline preload="none" poster="videos/baqara285.jpg"></video>
   </div>
-  <p class="now" id="now">اختار تلاوة من تحت.</p>
+  <p class="now" id="nowV">اختار تلاوة من تحت.</p>
+  <ul class="list" id="listV"></ul>
 
-  <ul class="list" id="list"></ul>
+  <h2>دروس صوتية</h2>
+  <audio id="a" controls preload="none"></audio>
+  <p class="now" id="nowA">اختار درس من تحت.</p>
+  <ul class="list" id="listA"></ul>
 
   <footer>الصفحة دي مشغّل بس. مفيش أي حاجة بتتحمل على تليفونك.</footer>
 </div>
 <script>
   var BASE = location.pathname.replace(/\/?$/, "/");
+
   var VIDEOS = [
-    { file: "videos/baqara285.mp4", poster: "videos/baqara285.jpg", title: "سورة البقرة (285)", reciter: "الشيخ محمد صديق المنشاوي", dur: "1:08" }
+    { file: "videos/baqara285.mp4", poster: "videos/baqara285.jpg", title: "سورة البقرة (285)", sub: "الشيخ محمد صديق المنشاوي · 1:08" }
   ];
 
-  var v = document.getElementById("v");
-  var list = document.getElementById("list");
-  var now = document.getElementById("now");
+  var AUDIOS = [
+    { file: "audio/akhsar-06.mp3", title: "شرح أخصر المختصرات ٦ — فصل في فروض الوضوء وسننه", sub: "الشيخ محمد باجابر · 24:45" }
+  ];
 
-  function play(item, btn) {
-    v.src = BASE + item.file;
-    v.poster = BASE + item.poster;
-    v.load();
-    var p = v.play(); if (p && p.catch) p.catch(function () {});
-    now.innerHTML = "بتتفرج على: <b>" + item.title + "</b> · " + item.reciter;
-    var items = list.querySelectorAll(".item");
+  function makeList(items, listEl, onPick, thumbFor) {
+    items.forEach(function (item) {
+      var li = document.createElement("li");
+      var b = document.createElement("button");
+      b.className = "item"; b.type = "button";
+      b.setAttribute("aria-current", "false");
+      var thumb = thumbFor ? '<span class="thumb"><img alt="" loading="lazy" src="' + BASE + thumbFor(item) + '"></span>'
+                           : '<span class="thumb" aria-hidden="true">▶</span>';
+      b.innerHTML = thumb + '<span><span class="t">' + item.title + '</span><span class="s">' + item.sub + '</span></span>';
+      b.addEventListener("click", function () { onPick(item, b); });
+      li.appendChild(b); listEl.appendChild(li);
+    });
+  }
+
+  function mark(listEl, btn) {
+    var items = listEl.querySelectorAll(".item");
     for (var i = 0; i < items.length; i++) items[i].setAttribute("aria-current", items[i] === btn ? "true" : "false");
   }
 
-  VIDEOS.forEach(function (item) {
-    var li = document.createElement("li");
-    var b = document.createElement("button");
-    b.className = "item"; b.type = "button";
-    b.setAttribute("aria-current", "false");
-    b.innerHTML = '<span class="thumb"><img alt="" loading="lazy" src="' + BASE + item.poster + '"></span>' +
-                  '<span><span class="t">' + item.title + '</span><span class="s">' + item.reciter + " · " + item.dur + '</span></span>';
-    b.addEventListener("click", function () { play(item, b); });
-    li.appendChild(b); list.appendChild(li);
-  });
+  var v = document.getElementById("v"), nowV = document.getElementById("nowV");
+  makeList(VIDEOS, document.getElementById("listV"), function (item, btn) {
+    v.src = BASE + item.file; v.poster = BASE + item.poster; v.load();
+    var p = v.play(); if (p && p.catch) p.catch(function () {});
+    nowV.innerHTML = "بتتفرج على: <b>" + item.title + "</b>";
+    mark(document.getElementById("listV"), btn);
+  }, function (item) { return item.poster; });
+
+  var a = document.getElementById("a"), nowA = document.getElementById("nowA");
+  if (!AUDIOS.length) { document.getElementById("nowA").style.display = "none"; }
+  makeList(AUDIOS, document.getElementById("listA"), function (item, btn) {
+    a.src = BASE + item.file; a.load();
+    var p = a.play(); if (p && p.catch) p.catch(function () {});
+    nowA.innerHTML = "بتسمع: <b>" + item.title + "</b>";
+    mark(document.getElementById("listA"), btn);
+  }, null);
 </script>
 </body>
 </html>
