@@ -72,8 +72,9 @@ async function getVideos(ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname !== "/v/" + TOKEN) {
-      return new Response("404 Not Found", {
+    const path = url.pathname.replace(/\/+$/, "");
+    if (path !== "/v/" + TOKEN) {
+      return new Response("404 — الرابط غير صحيح", {
         status: 404,
         headers: { ...ROBOTS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
       });
