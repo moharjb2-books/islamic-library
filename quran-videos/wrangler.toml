@@ -2,5 +2,7 @@ name = "quran-videos"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
-# Free plan: no paid features, no bindings needed.
-workers_dev = true
+[assets]
+directory = "./site"
+binding = "ASSETS"
+run_worker_first = true
