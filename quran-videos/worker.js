@@ -4,6 +4,16 @@ const TOKEN = "7a36cc6d4698e20e1cfecb66b9c425a0";
 const BASE = "/v/" + TOKEN;
 const ROBOTS = { "x-robots-tag": "noindex, nofollow" };
 
+// Temporary one-file-at-a-time tunnel: the Telegram Web page posts bytes here,
+// the build box pulls them back with curl. Token-gated, and cleared after each pull.
+const INGEST = "dc7c53d4bafb71a9bb31783b52c0cb5d";
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+  "access-control-allow-headers": "content-type",
+  "access-control-max-age": "86400",
+};
+
 async function asset(env, origin, target) {
   return env.ASSETS.fetch(new Request(new URL(target, origin).toString()));
 }
@@ -11,6 +21,31 @@ async function asset(env, origin, target) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/u/" + INGEST) || url.pathname.startsWith("/d/" + INGEST)) {
+      const H = { ...CORS, ...ROBOTS, "cache-control": "no-store" };
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: H });
+      const key = url.searchParams.get("k");
+      if (!key) return new Response("no key", { status: 400, headers: H });
+      if (url.pathname.startsWith("/u/" + INGEST)) {
+        if (request.method !== "POST") return new Response("method", { status: 405, headers: H });
+        const i = url.searchParams.get("i") || "0";
+        const body = await request.arrayBuffer();
+        if (!body.byteLength) return new Response("empty", { status: 400, headers: H });
+        await env.INBOX.put("f:" + key + ":" + i, body);
+        return new Response(JSON.stringify({ ok: true, key, i: Number(i), bytes: body.byteLength }),
+          { status: 200, headers: { ...H, "content-type": "application/json" } });
+      }
+      if (request.method === "DELETE") {
+        const n = Number(url.searchParams.get("n") || "1");
+        for (let i = 0; i < n; i++) await env.INBOX.delete("f:" + key + ":" + i);
+        return new Response(JSON.stringify({ ok: true, deleted: n }), { status: 200, headers: { ...H, "content-type": "application/json" } });
+      }
+      const i = url.searchParams.get("i") || "0";
+      const v = await env.INBOX.get("f:" + key + ":" + i, "arrayBuffer");
+      if (!v) return new Response("gone", { status: 404, headers: H });
+      return new Response(v, { status: 200, headers: { ...H, "content-type": "application/octet-stream", "content-length": String(v.byteLength) } });
+    }
 
     if (url.pathname === BASE) {
       return new Response(null, { status: 302, headers: { ...ROBOTS, location: BASE + "/", "cache-control": "no-store" } });
