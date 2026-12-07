@@ -6,7 +6,3 @@ compatibility_date = "2026-12-01"
 directory = "./site"
 binding = "ASSETS"
 run_worker_first = true
-
-[[kv_namespaces]]
-binding = "INBOX"
-id = "658473c3536e46348b688552fe9a0278"
