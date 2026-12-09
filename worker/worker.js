@@ -3207,8 +3207,15 @@ async function d1FilesCount(env) {
       if (hit) { const j = await hit.json(); d1FilesCache = { at: Date.now(), c: j.c }; return j.c; }
     } catch (e) {}
   }
-  const r = await env.DB.prepare('SELECT COUNT(*) c FROM files').first();
-  const c = (r && r.c) || 0;
+  // Read the maintained counter from settings; fall back to COUNT(*) only when it is missing.
+  let c = 0;
+  const s = await env.DB.prepare("SELECT CAST(value AS INTEGER) c FROM settings WHERE key='files_count'").first();
+  if (s && s.c !== null && s.c !== undefined) {
+    c = s.c;
+  } else {
+    const r = await env.DB.prepare('SELECT COUNT(*) c FROM files').first();
+    c = (r && r.c) || 0;
+  }
   d1FilesCache = { at: Date.now(), c };
   if (ck) { try { await caches.default.put(ck, new Response(JSON.stringify({ c }), { headers: { 'cache-control': 'max-age=21600' } })); } catch (e) {} }
   return c;
