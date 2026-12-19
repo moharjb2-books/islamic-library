@@ -1879,12 +1879,20 @@ function cardList(items, nameOf) {
   }
   return { rows, listText };
 }
+// The owner's caption rule for every delivered file (19 Dec): the file name
+// with its extension, a blank line, then the bot username. Nothing else.
+function fileCaption(file, env) {
+  let name = String((file && (file.file_name || file.title)) || '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  const ext = String((file && file.ext) || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (ext && !new RegExp('\\.' + ext + '$', 'i').test(name)) name += '.' + ext;
+  return `📕 ${name}\n\n📚 @${env.BOT_USERNAME}`;
+}
 async function deliverFile(env, settings, chatId, file) {
   const protect = settings.protect_content === '1';
   if (file.file_id) {
     const r = await tg(env, 'sendDocument', {
       chat_id: chatId, document: file.file_id,
-      caption: `📕 ${file.title}\n\n📚 @${env.BOT_USERNAME}`,
+      caption: fileCaption(file, env),
       protect_content: protect,
     });
     if (r && r.ok) return r;
@@ -1897,7 +1905,15 @@ async function deliverFile(env, settings, chatId, file) {
       chat_id: chatId, from_chat_id: '@' + file.channel,
       message_id: file.message_id, protect_content: protect,
     });
-    if (r && r.ok) return r;
+    if (r && r.ok) {
+      // copyMessage keeps the channel's own caption, so replace it with the
+      // owner's format on the copy the bot just sent.
+      try {
+        const mid = r.result && r.result.message_id;
+        if (mid) await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: mid, caption: fileCaption(file, env) });
+      } catch (e) {}
+      return r;
+    }
     // fallback to link
   }
   if (file.link) {
