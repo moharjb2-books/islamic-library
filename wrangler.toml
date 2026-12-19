@@ -16,6 +16,9 @@ OWNER_ID = "8036989596"
 MINIAPP_URL = "https://moharjb2-books.github.io/islamic-library/miniapp/"
 # Read-only deep health key for the monitor agent (GET /health/deep?key=...)
 MONITOR_KEY = "e190dd8a4b975cd23700f8541d4b7af9"
+# Last row id folded into the static snapshot (snapshot/meta.json build).
+# Search merges D1 rows above this id on page 0 so post-build uploads show up.
+SNAP_MAX_ID = "110868"
 
 [triggers]
 crons = ["* * * * *"]

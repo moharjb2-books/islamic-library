@@ -1632,17 +1632,25 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
     try { return await searchFilesDB(env, q, ext, offset, limit, includeAudio); }
     catch (e) { return { items: [], hasMore: false, degraded: true }; }  // never throw: callers always reply
   }
-  // Live extension: only the "latest additions" list merges rows that landed in
-  // D1 after the snapshot was built (deduped, page 0 only). Search results stay
-  // purely snapshot-based so paging offsets and counts never shift between
-  // callers; the next snapshot rebuild folds new rows into the base.
-  // A query the snapshot cannot answer may still exist in D1 (rows ingested
-  // after the last rebuild). Only consulted when the snapshot found nothing,
-  // so paging and counts stay identical for every caller.
-  if (!snapOn && q && !base.items.length && offset === 0) {
+  // Live extension on page 0: the static base is only as fresh as its last
+  // build, so a book uploaded or posted after that build used to be invisible
+  // whenever the snapshot had any hit for the query. D1 rows above
+  // env.SNAP_MAX_ID (the snapshot's last row id, set in wrangler vars) are the
+  // post-build ones; they come back newest-first, so they are merged on top and
+  // deduped by title. Paging beyond page 0 stays snapshot-only.
+  if (!snapOn && q && offset === 0) {
     try {
       const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 2500);
-      if ((live.items || []).length) return { items: live.items, hasMore: live.hasMore, counts: await countExt(env, q).catch(() => null) };
+      const liveItems = live.items || [];
+      if (!base.items.length) {
+        if (liveItems.length) return { items: liveItems, hasMore: live.hasMore, counts: await countExt(env, q).catch(() => null) };
+      } else {
+        const since = Number(env.SNAP_MAX_ID || 0);
+        const fresh = since ? liveItems.filter(r => Number(r.id) > since) : [];
+        const have = new Set(base.items.map(x => titleKey(x.file_name || x.title)));
+        const add = fresh.filter(r => !have.has(titleKey(r.file_name || r.title)));
+        if (add.length) base.items = add.concat(base.items).slice(0, limit);
+      }
     } catch (e) {}
   }
   if (!snapOn && !q && offset === 0) {
@@ -2708,7 +2716,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v35|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v36|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
