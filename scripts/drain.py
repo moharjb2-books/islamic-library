@@ -50,7 +50,7 @@ async def main():
         mid=m.forward_from_message_id or 0
         item={'title':fn.rsplit('.',1)[0][:300],'file_name':fn[:500],'ext':ext,
               'size_bytes':int(d.size or 0),'file_id':d.file_id,'message_id':int(mid)}
-        if ch and mid: buckets.setdefault(ch.lower(),[]).append(item)
+        if ch and mid: buckets.setdefault(ch.lower(),[]).append((m.id, item))
         else: loose.append(m.id)
     total=sum(len(v) for v in buckets.values())
     print('queue: channel items',total,'in',len(buckets),'channels | loose',len(loose))
@@ -58,11 +58,17 @@ async def main():
         for k,v in list(buckets.items())[:8]: print('  ',k,len(v))
         await c.disconnect(); return
     before=files_count(); added=0
-    for ch,items in buckets.items():
-        for i in range(0,len(items),500):
-            r=post_ingest(ch, items[i:i+500])
-            added+=int(r.get('added') or 0)
-            print('ingest',ch,len(items[i:i+500]),'->',r)
+    for ch,pairs in buckets.items():
+        for i in range(0,len(pairs),500):
+            chunk=pairs[i:i+500]
+            r=post_ingest(ch, [it for _,it in chunk])
+            if r.get('error'):
+                # Silent forward fallback for this chunk (ack deleted right after).
+                loose.extend([mid for mid,_ in chunk])
+                print('ingest FAILED',ch,len(chunk),'->',r,'fallback to silent forward')
+            else:
+                added+=int(r.get('added') or 0)
+                print('ingest',ch,len(chunk),'->',r)
     if loose:
         # No source channel: silent forward, then delete the bot's ack.
         for i in range(0,len(loose),45):
@@ -73,7 +79,7 @@ async def main():
             acks=[mm.id async for mm in c.iter_messages(bot, limit=len(ids)*2+10) if mm.id>max(ids) and not mm.document]
             if acks: await c.delete_messages(bot, acks)
             st['done']+=chunk; json.dump(st,open(STATE,'w'))
-    st['done']+= [i for v in buckets.values() for i in []]  # channel items are idempotent by id
+
     json.dump(st,open(STATE,'w'))
     await asyncio.sleep(10)
     after=files_count()
