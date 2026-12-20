@@ -1658,7 +1658,14 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 2500);
       const have = new Set(base.items.map(x => titleKey(x.file_name || x.title)));
       const add = (live.items || []).filter(r => !have.has(titleKey(r.file_name || r.title)));
-      if (add.length) base.items = base.items.concat(add).slice(0, limit);
+      // "Latest additions" is a date list: merge both sources and sort by the
+      // row's own created_at, so a book uploaded after the snapshot build shows
+      // up at the top instead of behind the snapshot's stale newest rows.
+      if (add.length) {
+        const all = add.concat(base.items);
+        all.sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+        base.items = all.slice(0, limit);
+      }
     } catch (e) {}
   }
   return base;
