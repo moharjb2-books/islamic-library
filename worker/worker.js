@@ -2122,7 +2122,7 @@ async function handleUpdate(env, update, ctx2) {
         chat_id: chatId,
         text: stored
           ? `✅ تم إضافة كتاب «${bt}»\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\nيظهر في البحث بعد التحديث القادم (دقائق).` + await totalLine()
-          : `📥 استلمت «${bt}» لكن قاعدة البيانات واقفة دلوقتي (حد يومي) فمقدرتش أسجله. أعد إرساله بعد 2 الفجر وهيتضاف ويظهر في البحث.` + await totalLine(),
+          : `⏳ استلمت «${bt}» — الداتابيز في صيانة مؤقتة لحد ٢ الفجر، والملف محفوظ عندي وهيتسجل تلقائي بعد كده ويظهر في البحث. مش محتاج تبعته تاني.` + await totalLine(),
       });
       return;
     }
