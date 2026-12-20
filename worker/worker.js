@@ -1466,6 +1466,10 @@ function isAudioExt(e) { return AUDIO_EXT_LIST.includes(String(e || '').toLowerC
 // and raw code-named dumps are indexed but never surfaced as library entries.
 const BOOK_EXT_LIST = ['pdf','epub','doc','docx','txt','rtf','mobi','azw3','azw','djvu','chm','ppt','pptx','xls','xlsx'];
 const BOOK_EXTS = "('" + BOOK_EXT_LIST.join("','") + "')";
+// Owner rule (20 Dec): the catalog only grows from these eight sources.
+// Anything else that reaches the bot is refused, not stored.
+const ALLOWED_SOURCES = new Set(['bookpdf3','koutobi','khalaf_books','kutubunmufidatun','akbarallah1444','zad_islamic','almeshkat_net','']);
+function sourceAllowed(ch) { return ALLOWED_SOURCES.has(String(ch || '').toLowerCase()); }
 function isBookExt(e) { return BOOK_EXT_LIST.includes(String(e || '').toLowerCase()); }
 // Junk titles: scraped code names (Aqidah06050, osoul_3_alanguary_n2) and
 // leftovers that are not readable book names. Latin titles stay when they read
@@ -2105,6 +2109,13 @@ async function handleUpdate(env, update, ctx2) {
       }
       const fwd = msg.forward_from_chat && msg.forward_from_chat.username
         ? msg.forward_from_chat.username.toLowerCase() : '';
+      if (!sourceAllowed(fwd)) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: '⛔ المصدر ده مش من ضمن القنوات المسموح بيها، فمش هيتضاف للمكتبة.',
+        });
+        return;
+      }
       const title = doc.file_name || msg.caption || 'ملف';
       const ext0 = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
       let stored = true;
@@ -3181,6 +3192,7 @@ async function handleIngest(env, request) {
   const body = await request.json().catch(() => null);
   if (!body || !Array.isArray(body.items)) return json({ error: 'bad body' }, 400, false);
   const channel = String(body.channel || '').toLowerCase();
+  if (!sourceAllowed(channel)) return json({ error: 'source_not_allowed', channel, added: 0 }, 403, false);
   let added = 0;
   for (const it of body.items.slice(0, 500)) {
     const title = String(it.title || '').slice(0, 300);
