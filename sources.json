@@ -1,7 +1,17 @@
 {
   "updated": "2026-12-20",
-  "note": "Registry of every source channel the owner sent. open = public web preview (t.me/s) crawler works; closed = preview off, needs the MTProto session; dead = username no longer resolves.",
-  "open": [
+  "note": "Owner-approved transfer sources (8). Transfer route: forward last N messages to the bot chat -> bot stores file_id. Telegram dialog folder 'قنوات المصدر' (filter id=2) mirrors this list.",
+  "transfer": [
+    "bookpdf3",
+    "koutobi",
+    "khalaf_books",
+    "kutubunmufidatun",
+    "AkbarAllah1444",
+    "zad_islamic",
+    "almeshkat_net",
+    "+S6gyO3GQagTUdE1f"
+  ],
+  "open_crawl": [
     "bahith_pdf",
     "bahith_word",
     "ilmiya_pdf",
@@ -13,19 +23,11 @@
     "hikma",
     "Tihama_books"
   ],
-  "closed": [
-    "bookpdf3",
-    "koutobi",
-    "khalaf_books",
-    "kutubunmufidatun",
-    "almeshkat_net",
-    "AkbarAllah1444",
-    "zad_islamic",
+  "dropped_transfer": [
     "cr_wrr1",
     "malek715711",
     "gedolibrary_group1",
-    "cr_wrr5",
-    "cr_wrr6"
+    "SoundBooks1"
   ],
   "dead": [
     "freebooks",
