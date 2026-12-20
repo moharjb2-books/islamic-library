@@ -1527,8 +1527,27 @@ async function searchFilesDB(env, q, ext, offset, limit, includeAudio) {
   return { items: items.slice(0, limit), hasMore };
 }
 
+const extCountCache = new Map();
 async function countExtDB(env, q) {
   const nq = norm(q);
+  const ckq = 'extc:' + nq.slice(0, 80);
+  const mem = extCountCache.get(ckq);
+  if (mem && Date.now() - mem.at < 6 * 3600 * 1000) return mem.v;
+  if (typeof caches !== 'undefined' && caches.default) {
+    try {
+      const hit = await caches.default.match(new Request('https://countcache.internal/' + encodeURIComponent(ckq)));
+      if (hit) { const j = await hit.json(); extCountCache.set(ckq, { at: Date.now(), v: j }); return j; }
+    } catch (e) {}
+  }
+  const out = await countExtDBRaw(env, nq);
+  extCountCache.set(ckq, { at: Date.now(), v: out });
+  if (extCountCache.size > 500) extCountCache.clear();
+  if (typeof caches !== 'undefined' && caches.default) {
+    try { await caches.default.put(new Request('https://countcache.internal/' + encodeURIComponent(ckq)), new Response(JSON.stringify(out), { headers: { 'cache-control': 'max-age=21600' } })); } catch (e) {}
+  }
+  return out;
+}
+async function countExtDBRaw(env, nq) {
   const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20));
   let from = 'files f';
   let where = '1=1';
@@ -3229,16 +3248,12 @@ let d1CountsCache = { at: 0, v: null };
 // cached for 6 hours, shared across isolates through the colo cache.
 let d1FilesCache = { at: 0, c: null };
 async function d1FilesCount(env) {
-  const TTL = 6 * 3600 * 1000;
+  // The maintained counter is a single-row read, so keep it fresh (1 minute)
+  // instead of caching it for hours: an accurate total costs 1 row, not 100k.
+  const TTL = 60 * 1000;
   if (d1FilesCache.c !== null && Date.now() - d1FilesCache.at < TTL) return d1FilesCache.c;
-  const ck = (typeof caches !== 'undefined' && caches.default) ? new Request('https://countcache.internal/files') : null;
-  if (ck) {
-    try {
-      const hit = await caches.default.match(ck);
-      if (hit) { const j = await hit.json(); d1FilesCache = { at: Date.now(), c: j.c }; return j.c; }
-    } catch (e) {}
-  }
-  // Read the maintained counter from settings; fall back to COUNT(*) only when it is missing.
+  // Read the maintained counter from settings (one row); fall back to COUNT(*)
+  // only when it is missing.
   let c = 0;
   const s = await env.DB.prepare("SELECT CAST(value AS INTEGER) c FROM settings WHERE key='files_count'").first();
   if (s && s.c !== null && s.c !== undefined) {
@@ -3248,20 +3263,46 @@ async function d1FilesCount(env) {
     c = (r && r.c) || 0;
   }
   d1FilesCache = { at: Date.now(), c };
-  if (ck) { try { await caches.default.put(ck, new Response(JSON.stringify({ c }), { headers: { 'cache-control': 'max-age=21600' } })); } catch (e) {} }
   return c;
 }
+// Read-cheap counts. COUNT(*) over files reads every row (~100k per call), and
+// the monitor plus the admin page ask for totals all day, so: files comes from
+// the maintained settings counter, and the small-table counts are persisted in
+// settings and refreshed at most once every 6 hours.
+const D1_COUNTS_TTL = 6 * 3600 * 1000;
 async function d1Counts(env) {
-  if (d1CountsCache.v && Date.now() - d1CountsCache.at < 300000) return d1CountsCache.v;
-  const one = (sql) => env.DB.prepare(sql).first();
-  const [files, users, searches, channels] = await Promise.all([
-    d1FilesCount(env),
-    one('SELECT COUNT(*) c FROM users'),
-    one('SELECT COUNT(*) c FROM searches'),
-    one('SELECT COUNT(*) c FROM channels WHERE active = 1'),
-  ]);
-  const v = { files: files || 0, users: users.c || 0, searches: searches.c || 0, channels: channels.c || 0 };
+  if (d1CountsCache.v && Date.now() - d1CountsCache.at < D1_COUNTS_TTL) return d1CountsCache.v;
+  const ck = (typeof caches !== 'undefined' && caches.default) ? new Request('https://countcache.internal/d1counts-v2') : null;
+  if (ck) {
+    try {
+      const hit = await caches.default.match(ck);
+      if (hit) { const j = await hit.json(); d1CountsCache = { at: Date.now(), v: j }; return j; }
+    } catch (e) {}
+  }
+  const files = await d1FilesCount(env);
+  let v = null;
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key='counts_cache'").first();
+    if (row && row.value) {
+      const j = JSON.parse(row.value);
+      if (j && j.at && Date.now() - j.at < D1_COUNTS_TTL) v = { files, users: j.users || 0, searches: j.searches || 0, channels: j.channels || 0 };
+    }
+  } catch (e) {}
+  if (!v) {
+    const one = (sql) => env.DB.prepare(sql).first();
+    const [users, searches, channels] = await Promise.all([
+      one('SELECT COUNT(*) c FROM users'),
+      one('SELECT COUNT(*) c FROM searches'),
+      one('SELECT COUNT(*) c FROM channels WHERE active = 1'),
+    ]);
+    v = { files: files || 0, users: users.c || 0, searches: searches.c || 0, channels: channels.c || 0 };
+    try {
+      await env.DB.prepare("INSERT INTO settings(key, value) VALUES('counts_cache', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .bind(JSON.stringify({ at: Date.now(), users: v.users, searches: v.searches, channels: v.channels })).run();
+    } catch (e) {}
+  }
   d1CountsCache = { at: Date.now(), v };
+  if (ck) { try { await caches.default.put(ck, new Response(JSON.stringify(v), { headers: { 'cache-control': 'max-age=21600' } })); } catch (e) {} }
   return v;
 }
 
@@ -3303,6 +3344,9 @@ async function handleFetch(request, env, ctx) {
         out.catalog = { files: meta.files || 0, channels: meta.channels || 0, generated_at: meta.generated_at || 0, chunks: meta.chunks || 0 };
       } catch (e) { out.catalog = { error: 'snapshot_unreachable' }; }
       try { out.d1 = await d1Counts(env); } catch (e) { out.d1 = { error: 'db_unavailable' }; }
+      // Cheap by construction: no COUNT(*) over files, and the small-table
+      // counts are persisted in settings and refreshed at most every 6 hours.
+      out.light = { counts: 'settings_cache', files_count_source: 'settings.files_count', count_star_on_files: false };
       out.write_budget = { used: await writeUsed(env), cap: D1_WRITE_CAP, limit: WRITE_BUDGET, blocked: !(await mayWriteNonEssential(env)) };
       return json(out, 200, false);
     }
