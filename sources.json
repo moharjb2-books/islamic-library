@@ -1,0 +1,38 @@
+{
+  "updated": "2026-12-20",
+  "note": "Registry of every source channel the owner sent. open = public web preview (t.me/s) crawler works; closed = preview off, needs the MTProto session; dead = username no longer resolves.",
+  "open": [
+    "bahith_pdf",
+    "bahith_word",
+    "ilmiya_pdf",
+    "waqfeya_pdf",
+    "cr_wrr",
+    "cr_wrr2",
+    "shfaa456",
+    "quran_videos_zad",
+    "hikma",
+    "Tihama_books"
+  ],
+  "closed": [
+    "bookpdf3",
+    "koutobi",
+    "khalaf_books",
+    "kutubunmufidatun",
+    "almeshkat_net",
+    "AkbarAllah1444",
+    "zad_islamic",
+    "cr_wrr1",
+    "malek715711",
+    "gedolibrary_group1",
+    "cr_wrr5",
+    "cr_wrr6"
+  ],
+  "dead": [
+    "freebooks",
+    "minhaj",
+    "rudud",
+    "salafia",
+    "ktbalulamapdf"
+  ],
+  "archive": "cr_wrr6"
+}
