@@ -66,6 +66,12 @@ async def main():
             try:
                 r=await c.forward_messages(bot, chunk, from_peer=src, silent=True)
                 added+=len(r)
+                # The bot acks each file; delete those acks so the owner's chat
+                # stays quiet (the forwarded docs themselves stay, silently).
+                await asyncio.sleep(6)
+                top=max(x.id for x in r)
+                acks=[mm.id async for mm in c.iter_messages(bot, min_id=top, limit=len(chunk)*2+10) if mm.text]
+                if acks: await c.delete_messages(bot, acks)
             except Exception as e:
                 report.append(f'{key}: FWD ERROR {type(e).__name__} {str(e)[:80]}')
             await asyncio.sleep(1.5)
