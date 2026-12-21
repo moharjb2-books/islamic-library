@@ -54,6 +54,12 @@ def add_writes(n):
         print('budget counter failed:', str(e)[:120], flush=True)
 data = json.load(open(ITEMS_PATH))
 ch = data['channel']
+# Owner rule: only the eight approved sources may add to the catalog. This
+# importer talks to D1 directly, so it has to enforce the same list as the worker.
+ALLOWED_SOURCES = {'bookpdf3','koutobi','khalaf_books','kutubunmufidatun','akbarallah1444','zad_islamic','almeshkat_net',''}
+if str(ch or '').lower() not in ALLOWED_SOURCES:
+    print(f'refusing: {ch} is not one of the eight approved sources')
+    sys.exit(2)
 bot_member = data.get('bot_member')
 items = data['items']
 done = int(open(CURSOR_PATH).read().strip() or 0) if os.path.exists(CURSOR_PATH) else 0
