@@ -2133,6 +2133,9 @@ async function handleUpdate(env, update, ctx2) {
         });
       } catch (e) { stored = false; console.error('owner file upsert failed:', (e && e.message) || e); }
       const bt = title.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+      // Silent ingest (the daily sync forwards with silent=true): store the
+      // file without replying, so nothing pings the owner at night.
+      if (msg.silent) return;
       await tg(env, 'sendMessage', {
         chat_id: chatId,
         text: stored

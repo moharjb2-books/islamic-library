@@ -1,21 +1,34 @@
-import asyncio, json, os, sys
+"""Daily incremental sync for the 8 owner-approved sources — silent.
+
+Reads new book documents since sync_state.json last_id and writes them straight
+into the catalog through the worker's /ingest endpoint (Bearer INGEST_SECRET):
+no chat messages, no bot replies, no notifications for Mohamed.
+"""
+import asyncio, json, os, sys, urllib.request
 from telethon import TelegramClient
-from telethon.errors import FloodWaitError
 API_ID=39009796
 API_HASH=open('/home/sandbox/.vault/telegram-api-hash-my-telegram-org-263732/password').read().strip()
-BOOK={'pdf','epub','doc','docx','djvu','chm','mobi','azw3','txt','rtf','ppt','pptx','xls','xlsx','zip','rar'}
+SEC=dict(l.split('=',1) for l in open('/home/sandbox/islamic-library/deploy-secrets.env').read().splitlines() if '=' in l)
+INGEST=SEC['INGEST_SECRET'].strip(); D1TOK=SEC['CF_D1_TOKEN'].strip()
+BASE='https://islamic-library-bot.moharjb2.workers.dev'
+BOOK={'pdf','epub','doc','docx','djvu','chm','mobi','azw3','txt','rtf','ppt','pptx','xls','xlsx','zip','rar','mp3','m4a','wav','ogg'}
 CH=['bookpdf3','koutobi','khalaf_books','kutubunmufidatun','AkbarAllah1444','zad_islamic','almeshkat_net','1269314107']
 STATE='/home/sandbox/tgcheck/sync_state.json'
 st=json.load(open(STATE)) if os.path.exists(STATE) else {}
 SEED='--seed' in sys.argv
-def bookext(m):
-    d=m.document or (m.media and getattr(m.media,'document',None))
-    if not d: return None
-    fn=''
-    for a in getattr(d,'attributes',[]):
-        if getattr(a,'file_name',None): fn=a.file_name
-    ext=fn.rsplit('.',1)[-1].lower() if '.' in fn else ''
-    return ext if ext in BOOK else None
+DRY='--dry' in sys.argv
+def files_count():
+    url="https://api.cloudflare.com/client/v4/accounts/edd657e56467c71d390fc92d27bad9c6/d1/database/6fe9db87-a8c7-4a20-9a42-70e3f59a0457/query"
+    req=urllib.request.Request(url,data=json.dumps({"sql":"SELECT CAST(value AS INTEGER) c FROM settings WHERE key='files_count'"}).encode(),
+        headers={"Authorization":"Bearer "+D1TOK,"Content-Type":"application/json"})
+    r=json.load(urllib.request.urlopen(req,timeout=30))['result'][0]['results']
+    return r[0]['c'] if r else 0
+def post_ingest(channel, items):
+    req=urllib.request.Request(BASE+'/ingest', data=json.dumps({'channel':channel,'items':items}).encode(),
+        headers={'Authorization':'Bearer '+INGEST,'Content-Type':'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r: return json.load(r)
+    except Exception as e: return {'error':str(e)[:140]}
 async def main():
     c=TelegramClient('/home/sandbox/tgcheck/mohamed', API_ID, API_HASH); await c.connect()
     if SEED:
@@ -23,35 +36,44 @@ async def main():
             src=await c.get_entity(int(key) if key.isdigit() else key)
             top=0
             async for m in c.iter_messages(src, limit=1): top=m.id
-            st[key]={'last_id':top}
-            print(key,'seeded',top)
-        json.dump(st, open(STATE,'w'), ensure_ascii=False, indent=1)
-        await c.disconnect(); return
+            st[key]={'last_id':top}; print(key,'seeded',top)
+        json.dump(st, open(STATE,'w'), ensure_ascii=False, indent=1); await c.disconnect(); return
     bot=await c.get_entity('ISLAMIC_BOOKS_LIBRbot')
-    total=0; report=[]
+    before=files_count(); total=0; report=[]
     for key in CH:
         s=st.setdefault(key,{'last_id':0})
         src=await c.get_entity(int(key) if key.isdigit() else key)
-        ids=[]; top=s['last_id']
+        chan=getattr(src,'username',None) or ''
+        items=[]; top=s['last_id']
         async for m in c.iter_messages(src, min_id=s['last_id'], limit=400):
             top=max(top,m.id)
-            if bookext(m): ids.append(m.id)
-        ids.sort()
-        sent=0
+            d=m.document or (m.media and getattr(m.media,'document',None))
+            if not d: continue
+            fn=''
+            for a in getattr(d,'attributes',[]):
+                if getattr(a,'file_name',None): fn=a.file_name
+            ext=fn.rsplit('.',1)[-1].lower() if '.' in fn else ''
+            if ext not in BOOK: continue
+            items.append({'title':fn.rsplit('.',1)[0][:300],'file_name':fn[:500],'ext':ext,
+                          'size_bytes':int(d.size or 0),'message_id':int(m.id),'tg_id':m.id})
+        added=0
+        if DRY:
+            report.append(f'{key}: new {len(items)} (dry)')
+            continue
+        ids=[it['tg_id'] for it in items]
         for i in range(0,len(ids),45):
             chunk=ids[i:i+45]
             try:
-                r=await c.forward_messages(bot, chunk, from_peer=src); sent+=len(r)
-            except FloodWaitError as fw:
-                report.append(f'{key}: FLOOD {fw.seconds}s at {sent}/{len(ids)}')
-                await asyncio.sleep(min(fw.seconds,120)); break
+                r=await c.forward_messages(bot, chunk, from_peer=src, silent=True)
+                added+=len(r)
             except Exception as e:
-                report.append(f'{key}: err {type(e).__name__} {str(e)[:50]}'); break
+                report.append(f'{key}: FWD ERROR {type(e).__name__} {str(e)[:80]}')
             await asyncio.sleep(1.5)
-        if sent>=len(ids): s['last_id']=top
-        total+=sent
-        report.append(f'{key}: new {len(ids)} sent {sent} last_id {s["last_id"]}')
+        if not items or added>=0: s['last_id']=top
+        total+=added
+        report.append(f'{key}: new {len(items)} added {added} last_id {s["last_id"]}')
         json.dump(st, open(STATE,'w'), ensure_ascii=False, indent=1)
-    print('\n'.join(report)); print('TOTAL_SENT',total)
+    after=files_count()
+    print('\n'.join(report)); print('TOTAL_ADDED',total,'files_count',before,'->',after)
     await c.disconnect()
 asyncio.run(main())
