@@ -54,12 +54,11 @@ def add_writes(n):
         print('budget counter failed:', str(e)[:120], flush=True)
 data = json.load(open(ITEMS_PATH))
 ch = data['channel']
-# Owner rule: only the eight approved sources may add to the catalog. This
-# importer talks to D1 directly, so it has to enforce the same list as the worker.
-ALLOWED_SOURCES = {'bookpdf3','koutobi','khalaf_books','kutubunmufidatun','akbarallah1444','zad_islamic','almeshkat_net',''}
-if str(ch or '').lower() not in ALLOWED_SOURCES:
-    print(f'refusing: {ch} is not one of the eight approved sources')
-    sys.exit(2)
+# Owner rule (25 Dec): any source may add a book, so this importer no longer
+# refuses by default. The old eight-source limit comes back only when
+# settings.ingest_open = '0' in D1. This importer talks to D1 directly, so it
+# enforces the same rule as the worker.
+ALLOWED_SOURCES = {'bookpdf3','koutobi','khalaf_books','kutubunmufidatun','akbarallah1444','zad_islamic','almeshkat_net'}
 bot_member = data.get('bot_member')
 items = data['items']
 done = int(open(CURSOR_PATH).read().strip() or 0) if os.path.exists(CURSOR_PATH) else 0
@@ -73,6 +72,20 @@ def q(s):
 
 sent = 0
 url = f'https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/d1/database/{DB}/query'
+
+
+def ingest_open():
+    try:
+        r = d1("SELECT value FROM settings WHERE key = 'ingest_open'")
+        rows = r['result'][0].get('results') or []
+        return (rows[0]['value'] if rows else '1') != '0'
+    except Exception:
+        return True
+
+
+if not ingest_open() and str(ch or '').lower() not in ALLOWED_SOURCES:
+    print(f'refusing: {ch} is not one of the eight approved sources (ingest_open=0)')
+    sys.exit(2)
 t0 = time.time()
 used = writes_used()
 print(f'daily writes used={used} budget={WRITE_BUDGET}', flush=True)
