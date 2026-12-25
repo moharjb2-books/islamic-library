@@ -329,7 +329,7 @@ window.download = function(id, direct) {
     else if (tg) tg.openLink(url);
     else window.open(url, '_blank');
     toast(big ? 'الملف كبير — هيوصلك في المحادثة مع البوت' : 'جاري تحميل الملف...');
-    saveHistory(id);
+    saveHistory(id, f);
   } else if (f && f.link) {
     if (tg) tg.openTelegramLink(f.link); else window.open(f.link, '_blank');
   }
@@ -357,12 +357,17 @@ window.shareBook = async function(id) {
   }
 };
 
-function saveHistory(id) {
+function saveHistory(id, f) {
   try {
-    const h = JSON.parse(localStorage.getItem('dl_history') || '[]');
-    h.unshift({ id, at: Date.now() });
+    const h = JSON.parse(localStorage.getItem('dl_history') || '[]').filter(x => x.id !== id);
+    h.unshift({ id, at: Date.now(), t: f ? cleanTitle(f) : '', a: (f && f.author) || '' });
     localStorage.setItem('dl_history', JSON.stringify(h.slice(0, 60)));
   } catch (e) {}
+}
+
+// Titles come back as stored file names; show them like the search list does.
+function cleanTitle(f) {
+  return String((f && (f.title || f.file_name)) || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ').trim();
 }
 
 window.toggleFav = async function(id) {
@@ -441,12 +446,35 @@ function renderHistory() {
   let h = [];
   try { h = JSON.parse(localStorage.getItem('dl_history') || '[]'); } catch (e) {}
   const app = document.getElementById('app');
-  app.innerHTML = headerHtml('تحميلاتي', 'الملفات التي حمّلتها مؤخرًا من المكتبة') +
-    (h.length ? `<div class="list">${h.map(x => `<div class="card"><div class="info"><h3>ملف #${x.id}</h3>
-      <div class="author">${new Date(x.at).toLocaleDateString('ar-EG')}</div>
+  const row = x => {
+    const title = x.t || ('ملف #' + x.id);
+    const when = new Date(x.at).toLocaleDateString('ar-EG');
+    return `<div class="card"><div class="info"><h3>${esc(title)}</h3>
+      ${x.a ? `<div class="author">${esc(x.a)}</div>` : ''}
+      <div class="author">${when}</div>
       <button class="dl" onclick="download(${x.id}, true)">⬇ إعادة التحميل</button></div>
-      <div class="letter" style="background:var(--brand)">↓</div></div>`).join('')}</div>`
+      <div class="letter" style="background:var(--brand)">↓</div></div>`;
+  };
+  app.innerHTML = headerHtml('تحميلاتي', 'الملفات التي حمّلتها مؤخرًا من المكتبة') +
+    (h.length ? `<div class="list">${h.map(row).join('')}</div>`
     : `<div class="empty"><span class="big">⬇</span>لا تحميلات بعد.<br>حمّل أي كتاب وسيظهر هنا.</div>`) + navHtml();
+  // Older entries only stored the id: fill in the real title/author once.
+  const missing = h.filter(x => !x.t).map(x => x.id).slice(0, 40);
+  if (missing.length) {
+    Promise.all(missing.map(id => api('/api/file?id=' + id).then(r => ({ id, it: r && r.item })).catch(() => null)))
+      .then(rows => {
+        let changed = false;
+        const cur = JSON.parse(localStorage.getItem('dl_history') || '[]');
+        cur.forEach(x => {
+          const hit = rows.find(r => r && r.id === x.id && r.it);
+          if (hit && !x.t) { x.t = cleanTitle(hit.it); x.a = hit.it.author || ''; changed = true; }
+        });
+        if (changed) {
+          localStorage.setItem('dl_history', JSON.stringify(cur));
+          if (state.tab === 'dl') renderHistory();
+        }
+      });
+  }
 }
 
 function headerHtml(title, sub) {
@@ -594,7 +622,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261225b</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261225c</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -605,7 +633,7 @@ function renderSettings() {
     <div class="panel"><h2>حول المكتبة</h2>
       <div class="hint">المكتبة الإسلامية الشاملة — ابحث باسم الكتاب أو المؤلف ويصلك الملف فورًا.
       يمكنك أيضًا إعادة توجيه أي ملف إلى البوت ليُضاف إلى المكتبة.</div>
-      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261225b</div>
+      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261225c</div>
     </div>
     <div class="panel"><h2>اختصارات</h2>
       <div class="ch-row"><span>📢 القناة الرئيسية</span><button class="btn" onclick="openChannel()">فتح</button></div>

@@ -2910,6 +2910,17 @@ async function handleApi(env, request, path, ctx2) {
     return json(payload);
   }
 
+  // One file by id: the app's download history stores ids, so it resolves the
+  // real title/author here instead of showing "ملف #<id>".
+  if (path === '/api/file') {
+    const fid = parseInt(url.searchParams.get('id') || '0', 10);
+    if (!fid) return json({ error: 'bad id' }, 400);
+    try {
+      const row = await getFileById(env, fid);
+      return json({ item: row ? publicFile(row) : null });
+    } catch (e) { return json({ item: null }); }
+  }
+
   if (path === '/api/me') {
     const user = await apiUser(env, request);
     if (!user) return json({ error: 'unauthorized' }, 401);
