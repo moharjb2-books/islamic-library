@@ -320,9 +320,15 @@ function cardHtml(f) {
 window.download = function(id, direct) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
   if (direct) {
-    const url = `https://t.me/${'ISLAMIC_BOOKS_LIBRbot'}?start=dl_${id}`;
-    if (tg) tg.openTelegramLink(url); else window.open(url, '_blank');
-    toast('سيصلك الملف في المحادثة مع البوت');
+    // Files up to 19 MB stream straight from the worker (/d/<id>) so the tap
+    // saves the file itself. Telegram caps bot downloads at 20 MB, so bigger
+    // ones still go through the bot, which can send any size.
+    const big = Number((f && f.size_bytes) || 0) > 19 * 1024 * 1024;
+    const url = big ? `https://t.me/${'ISLAMIC_BOOKS_LIBRbot'}?start=dl_${id}` : `${API}/d/${id}`;
+    if (tg && big) tg.openTelegramLink(url);
+    else if (tg) tg.openLink(url);
+    else window.open(url, '_blank');
+    toast(big ? 'الملف كبير — هيوصلك في المحادثة مع البوت' : 'جاري تحميل الملف...');
     saveHistory(id);
   } else if (f && f.link) {
     if (tg) tg.openTelegramLink(f.link); else window.open(f.link, '_blank');
@@ -588,7 +594,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261225a</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261225b</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -599,7 +605,7 @@ function renderSettings() {
     <div class="panel"><h2>حول المكتبة</h2>
       <div class="hint">المكتبة الإسلامية الشاملة — ابحث باسم الكتاب أو المؤلف ويصلك الملف فورًا.
       يمكنك أيضًا إعادة توجيه أي ملف إلى البوت ليُضاف إلى المكتبة.</div>
-      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261225a</div>
+      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261225b</div>
     </div>
     <div class="panel"><h2>اختصارات</h2>
       <div class="ch-row"><span>📢 القناة الرئيسية</span><button class="btn" onclick="openChannel()">فتح</button></div>

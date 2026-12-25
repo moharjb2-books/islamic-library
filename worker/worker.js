@@ -2216,7 +2216,10 @@ async function handleUpdate(env, update, ctx2) {
               chat_id: chatId,
               menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } },
             }));
-            await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 الكتاب المطلوب من رابط المشاركة:' });
+            await tg(env, 'sendMessage', {
+              chat_id: chatId,
+              text: param.startsWith('book_') ? '📚 الكتاب المطلوب من رابط المشاركة:' : '📥 جاري إرسال الكتاب:',
+            });
             return deliverFile(env, settings, chatId, file);
           }
           await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الكتاب مش موجود في المكتبة دلوقتي (يمكن اتحذف أو الرابط قديم).' });
@@ -3417,6 +3420,32 @@ async function handleFetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return json({ ok: true }, 200);
 
     if (path === '/health') return json({ ok: true, service: 'islamic-library' }, 200, false);
+
+    // Direct download: streams the file straight from Telegram (Bot API getFile)
+    // so a tap on "تحميل" saves it without opening the bot. The Bot API cannot
+    // download files over 20 MB, so bigger ones fall back to the bot deep link.
+    if (path.startsWith('/d/')) {
+      const did = parseInt(path.slice(3), 10);
+      const botDeep = `${env.BOT_USERNAME ? 'https://t.me/' + env.BOT_USERNAME : 'https://t.me/ISLAMIC_BOOKS_LIBRbot'}?start=dl_${did}`;
+      if (!Number.isFinite(did) || did <= 0) return Response.redirect(botDeep, 302);
+      let row = null;
+      try { row = await getFileById(env, did); } catch (e) { row = null; }
+      if (!row || !row.file_id) return Response.redirect(botDeep, 302);
+      if (Number(row.size_bytes || 0) > 19 * 1024 * 1024) return Response.redirect(botDeep, 302);
+      const gf = await tg(env, 'getFile', { file_id: row.file_id });
+      if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return Response.redirect(botDeep, 302);
+      const upstream = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
+      if (!upstream.ok) return Response.redirect(botDeep, 302);
+      const clean = String(row.file_name || row.title || ('book-' + did)).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
+      return new Response(upstream.body, {
+        headers: {
+          'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(clean)}`,
+          'cache-control': 'private, max-age=300',
+          'x-robots-tag': 'noindex',
+        },
+      });
+    }
 
     // Deep health for the monitor: bot-side facts the public endpoints cannot
     // show (Telegram webhook backlog + last delivery error), real search
