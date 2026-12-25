@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261205b';
+const APP_VERSION = '20261226a';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -92,6 +92,59 @@ const SCHEMA = [
     created_at INTEGER DEFAULT (unixepoch()),
     PRIMARY KEY (user_id, file_id)
   )`,
+  // Audiobooks: one row per book (the channel's header post) and one per audio
+  // file, in the channel's own order. No bytes are stored: each file keeps its
+  // source channel + message id, and the bot copies the message from there.
+  `CREATE TABLE IF NOT EXISTS audio_books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ch TEXT NOT NULL DEFAULT '',
+    first_msg INTEGER NOT NULL DEFAULT 0,
+    cover_msg INTEGER DEFAULT 0,
+    cover_msg_store INTEGER DEFAULT 0,
+    cover_file_id TEXT DEFAULT '',
+    cover_url TEXT DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    title_norm TEXT DEFAULT '',
+    author TEXT DEFAULT '',
+    header TEXT DEFAULT '',
+    date TEXT DEFAULT '',
+    files_count INTEGER DEFAULT 0,
+    total_size INTEGER DEFAULT 0,
+    total_dur INTEGER DEFAULT 0,
+    created_at INTEGER DEFAULT (unixepoch()),
+    UNIQUE(ch, first_msg)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_audio_books_first ON audio_books(first_msg DESC)`,
+  `CREATE TABLE IF NOT EXISTS audio_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id INTEGER NOT NULL,
+    ch TEXT NOT NULL DEFAULT '',
+    msg INTEGER NOT NULL DEFAULT 0,
+    ord INTEGER DEFAULT 0,
+    title TEXT DEFAULT '',
+    performer TEXT DEFAULT '',
+    descr TEXT DEFAULT '',
+    file_name TEXT DEFAULT '',
+    ext TEXT DEFAULT '',
+    size_bytes INTEGER DEFAULT 0,
+    dur INTEGER DEFAULT 0,
+    link TEXT DEFAULT '',
+    store_msg INTEGER DEFAULT 0,
+    file_id TEXT DEFAULT '',
+    UNIQUE(ch, msg)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_audio_files_book ON audio_files(book_id, ord)`,
+  `CREATE INDEX IF NOT EXISTS idx_audio_files_pending ON audio_files(store_msg)`,
+  // What the bot picked up from the storage channel: one row per stored file,
+  // keyed by the storage message id, holding the file_id the bot can re-send.
+  `CREATE TABLE IF NOT EXISTS audio_store (
+    store_msg INTEGER PRIMARY KEY,
+    file_id TEXT DEFAULT '',
+    kind TEXT DEFAULT '',
+    size_bytes INTEGER DEFAULT 0,
+    dur INTEGER DEFAULT 0,
+    created_at INTEGER DEFAULT (unixepoch())
+  )`,
 ];
 
 let migrated = false;
@@ -123,7 +176,7 @@ async function reindexNormV2(env) {
   await env.DB.prepare("INSERT INTO settings(key, value) VALUES('norm_v', '2') ON CONFLICT(key) DO UPDATE SET value = '2'").run();
 }
 
-const SCHEMA_VERSION = '4';
+const SCHEMA_VERSION = '5';
 async function migrate(env) {
   if (migrated) return;
   // After a failed attempt (DB capped/slow), back off a minute instead of
@@ -2026,6 +2079,28 @@ async function handleUpdate(env, update, ctx2) {
 
     // Channel post in a channel where the bot is admin: index with file_id
     if (update.channel_post) {
+      // Our audiobooks storage channel: the bot is an admin there, so every
+      // forwarded file reaches it as a channel_post with a file_id the bot can
+      // re-send later. Record it and keep it out of the library index.
+      const storeName = await storeChannel(env).catch(() => '');
+      const chatU = String(msg.chat.username || '').toLowerCase();
+      if (storeName && (chatU === String(storeName).replace(/^@/, '').toLowerCase() || String(msg.chat.id) === String(storeName))) {
+        const docS = msg.document || msg.audio || msg.video;
+        const photoS = Array.isArray(msg.photo) && msg.photo.length ? msg.photo[msg.photo.length - 1] : null;
+        const fidS = docS ? String(docS.file_id || '') : (photoS ? String(photoS.file_id || '') : '');
+        if (fidS) {
+          const kind = msg.audio ? 'audio' : (msg.document ? 'document' : (photoS ? 'photo' : 'video'));
+          try {
+            await env.DB.prepare('INSERT OR REPLACE INTO audio_store(store_msg, file_id, kind, size_bytes, dur) VALUES(?,?,?,?,?)')
+              .bind(msg.message_id, fidS, kind, Number((docS && docS.file_size) || (photoS && photoS.file_size)) || 0, Number((docS && docS.duration)) || 0).run();
+            // The catalog row may have been written before this post arrived:
+            // attach the file_id now so the bot can send the file directly.
+            await env.DB.prepare('UPDATE audio_files SET file_id = ? WHERE store_msg = ? AND file_id = \'\'').bind(fidS, msg.message_id).run();
+            await env.DB.prepare('UPDATE audio_books SET cover_file_id = ? WHERE cover_msg_store = ? AND cover_file_id = \'\'').bind(fidS, msg.message_id).run();
+          } catch (e) { console.error('audio_store write failed:', (e && e.message) || e); }
+        }
+        return;
+      }
       const doc = msg.document || msg.audio || msg.video;
       if (doc) {
         const username = (msg.chat.username || '').toLowerCase();
@@ -2421,6 +2496,98 @@ async function handleUpdate(env, update, ctx2) {
       await tg(env, 'sendMessage', { chat_id: chatId, text: '⭐ المفضلة:' + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
       return;
     }
+    // ---------- audiobooks: list -> book -> file ----------
+    if (data === 'abooks' || data.startsWith('abp:')) {
+      const off = data.startsWith('abp:') ? Math.max(0, parseInt(data.slice(4), 10) || 0) : 0;
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      let r = { books: [], hasMore: false };
+      try { r = await audioBookList(env, '', off, 8); } catch (e) { snapNote(); }
+      if (!r.books.length) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: off ? 'لا مزيد من الكتب.' : 'قسم الكتب الصوتية بيتجهّز دلوقتي. جرّب تاني بعد شوية.' });
+        return;
+      }
+      const rows = r.books.map(b => ([{
+        text: `🎧 ${String(b.title || '').replace(/\s+/g, ' ').slice(0, 58)}` + (b.files > 1 ? ` (${b.files} ملف)` : ''),
+        callback_data: 'abk:' + b.id,
+        style: 'primary',
+      }]));
+      const nav = [];
+      if (off > 0) nav.push({ text: '⬅️ السابق', callback_data: 'abp:' + Math.max(0, off - 8) });
+      if (r.hasMore) nav.push({ text: 'التالي ➡️', callback_data: 'abp:' + (off + 8) });
+      if (nav.length) rows.push(nav);
+      const total = await audioCount(env);
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: `🎧 الكتب الصوتية${total ? ` (${total} كتاب)` : ''}\n\nاختر كتابًا — تُرسل ملفاته كاملة عند الطلب:`,
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
+
+    if (data.startsWith('abk:')) {
+      const parts = data.split(':');
+      const bid = parseInt(parts[1], 10);
+      const off = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      let r = null;
+      try { r = await audioBookOne(env, bid); } catch (e) { snapNote(); }
+      if (!r) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الكتاب مش موجود.' });
+        return;
+      }
+      const b = r.book, files = r.files;
+      const head = `🎧 ${b.title}` + (b.author ? `\n🎙 ${b.author}` : '')
+        + `\n\n📁 ${files.length} ملف · ⏱ ${fmtDur(b.total_dur)} · 💾 ${fmtSize(b.total_size)}`;
+      if (off === 0) {
+        // The cover: the bot's own copy when the covers have been pulled, else
+        // the channel's cover post copied straight out of the source channel.
+        let sent = false;
+        if (b.cover_file_id) {
+          const ph = await tg(env, 'sendPhoto', { chat_id: chatId, photo: b.cover_file_id, caption: head.slice(0, 1000) });
+          sent = Boolean(ph && ph.ok);
+        }
+        if (!sent && b.cover_msg) {
+          const cp = await tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: '@' + (b.ch || AUDIO_CH), message_id: b.cover_msg });
+          sent = Boolean(cp && cp.ok);
+        }
+        if (sent && b.header && b.header !== b.title) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: String(b.header).slice(0, 3800) });
+        }
+      }
+      if (off === 0 && !b.cover_file_id && !b.cover_msg) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: head + '\n\nاختر الملف اللي تحمله:' });
+      }
+      const page = files.slice(off, off + 20);
+      const rows = page.map(f => {
+        const label = String(f.descr || f.title || f.file_name || 'ملف').replace(/\s+/g, ' ').trim();
+        return [{ text: `${f.ord + 1}. ${label.slice(0, 52)} · ${fmtSize(f.size_bytes)}`, callback_data: 'abf:' + f.id }];
+      });
+      const nav = [];
+      if (off > 0) nav.push({ text: '⬅️ السابق', callback_data: `abk:${bid}:${Math.max(0, off - 20)}` });
+      if (files.length > off + 20) nav.push({ text: 'التالي ➡️', callback_data: `abk:${bid}:${off + 20}` });
+      if (nav.length) rows.push(nav);
+      if (rows.length) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: files.length > 20 ? `ملفات الكتاب (${off + 1}–${Math.min(files.length, off + 20)} من ${files.length}):` : 'ملفات الكتاب:',
+          reply_markup: { inline_keyboard: rows },
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith('abf:')) {
+      const aid = parseInt(data.slice(4), 10);
+      let f = null;
+      try { f = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { snapNote(); }
+      if (!f) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'الملف مش موجود', show_alert: true });
+        return;
+      }
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: '📤 جارٍ إرسال الملف...' });
+      return deliverAudio(env, settings2, chatId, f);
+    }
+
     if (data.startsWith('bc_go:') || data.startsWith('bc_no:')) {
       const bid = parseInt(data.split(':')[1], 10);
       if (!(await isAdmin(env, settings2, cb.from.id))) {
@@ -2552,6 +2719,8 @@ async function sendWelcome(env, settings, chatId) {
   lastRow.push({ text: 'ℹ️ طريقة الاستخدام', callback_data: 'help', style: 'primary', icon_custom_emoji_id: ICON.info });
   const keyboard = [
     [{ text: '🔍 فتح صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }],
+    // Owner's order (25 Dec): the audiobooks section sits before المفضلة.
+    [{ text: '🎧 الكتب الصوتية', callback_data: 'abooks', style: 'primary' }],
     [
       { text: '🆕 أحدث الإضافات', callback_data: 'latest', style: 'primary', icon_custom_emoji_id: ICON.book },
       { text: '⭐ المفضلة', callback_data: 'favs', style: 'primary', icon_custom_emoji_id: ICON.star },
@@ -2921,6 +3090,47 @@ async function handleApi(env, request, path, ctx2) {
     } catch (e) { return json({ item: null }); }
   }
 
+  // ---- audiobooks section (قبل المفضلة في التطبيق وفي البوت) ----
+  if (path === '/api/audio') {
+    const q = (url.searchParams.get('q') || '').slice(0, 80).trim();
+    const off = Math.max(0, parseInt(url.searchParams.get('off') || '0', 10) || 0);
+    const limit = Math.min(60, Math.max(1, parseInt(url.searchParams.get('limit') || '24', 10) || 24));
+    try {
+      const { books, hasMore } = await audioBookList(env, q, off, limit);
+      return json({ books, hasMore, total: q ? null : await audioCount(env) });
+    } catch (e) { snapNote(); return json({ books: [], hasMore: false, total: 0, error: 'db' }); }
+  }
+
+  if (path === '/api/audio/book') {
+    const bid = parseInt(url.searchParams.get('id') || '0', 10);
+    if (!bid) return json({ error: 'bad id' }, 400);
+    try {
+      const r = await audioBookOne(env, bid);
+      if (!r) return json({ error: 'not_found' }, 404);
+      return json({ book: publicAudioBook(r.book), files: r.files.map(publicAudioFile) });
+    } catch (e) { snapNote(); return json({ error: 'db' }, 500); }
+  }
+
+  // The download button on an audiobook file: the bot copies the full file from
+  // the source channel into the user's chat, whatever its size.
+  if (path === '/api/audio/send' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const user = await apiUser(env, request, body);
+    if (!user) return json({ error: 'unauthorized' }, 401);
+    const aid = parseInt(body.file_id, 10);
+    if (!aid) return json({ error: 'bad file_id' }, 400);
+    if (await bumpCounter('audiosend', user.id, 30)) {
+      return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
+    }
+    let row = null;
+    try { row = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { row = null; }
+    if (!row) return json({ error: 'not_found' }, 404);
+    try {
+      const r = await deliverAudio(env, settings, user.id, row);
+      return json({ ok: Boolean(r && r.ok), copied: Boolean(r && r.ok && r.result && r.result.audio), link: publicAudioFile(row).link });
+    } catch (e) { snapNote(); return json({ ok: false }); }
+  }
+
   // The download button does two things: the browser saves the file (/d/<id>)
   // and the bot also drops the same file in the user's chat, so it stays in
   // Telegram. File only, no extra text message.
@@ -3280,6 +3490,139 @@ function publicFile(f) {
   };
 }
 
+// ---------- audiobooks (قسم الكتب الصوتية) ----------
+// Built from the source channel's own export: one book per header post, its
+// audio messages in the channel's order, every description kept verbatim.
+// Nothing is downloaded or stored: each row keeps the source channel and
+// message id, and the bot copies the message from the channel (where it is an
+// administrator), so the user gets the full file whatever its size.
+const AUDIO_CH = 'SoundBooks1';
+
+function audioCoverUrl(b) {
+  return (b && (b.cover_file_id || b.cover_url)) ? '/cover/' + b.id : '';
+}
+
+function fmtDur(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  if (h) return `${h} س ${m ? m + ' د' : ''}`.trim();
+  return `${m} د`;
+}
+
+function publicAudioBook(b) {
+  const dur = Number(b.total_dur) || 0;
+  return {
+    id: b.id,
+    title: b.title,
+    author: b.author || '',
+    header: b.header || '',
+    files: Number(b.files_count) || 0,
+    size_bytes: Number(b.total_size) || 0,
+    size: fmtSize(Number(b.total_size) || 0),
+    duration: dur,
+    dur_text: fmtDur(dur),
+    date: b.date || '',
+    cover: audioCoverUrl(b),
+  };
+}
+
+function publicAudioFile(f) {
+  const clean = String(f.file_name || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  return {
+    id: f.id,
+    ord: Number(f.ord) || 0,
+    title: f.title || clean,
+    file_name: f.file_name || '',
+    performer: f.performer || '',
+    descr: f.descr || '',
+    ext: f.ext || '',
+    size_bytes: Number(f.size_bytes) || 0,
+    size: fmtSize(Number(f.size_bytes) || 0),
+    duration: Number(f.dur) || 0,
+    dur_text: fmtDur(Number(f.dur) || 0),
+    link: f.link || (f.ch && f.msg ? `https://t.me/${f.ch}/${f.msg}` : ''),
+    deliverable: Boolean(f.ch && f.msg),
+  };
+}
+
+async function audioBookList(env, q, off, limit) {
+  const rows = q
+    ? (await env.DB.prepare(
+        'SELECT * FROM audio_books WHERE title_norm LIKE ? OR author LIKE ? ORDER BY first_msg DESC LIMIT ? OFFSET ?'
+      ).bind('%' + norm(q) + '%', '%' + String(q).trim() + '%', limit + 1, off).all()).results || []
+    : (await env.DB.prepare(
+        'SELECT * FROM audio_books ORDER BY first_msg DESC LIMIT ? OFFSET ?'
+      ).bind(limit + 1, off).all()).results || [];
+  const hasMore = rows.length > limit;
+  return { books: rows.slice(0, limit).map(publicAudioBook), hasMore };
+}
+
+async function audioBookOne(env, id) {
+  const b = await env.DB.prepare('SELECT * FROM audio_books WHERE id = ?').bind(id).first();
+  if (!b) return null;
+  const rows = await env.DB.prepare('SELECT * FROM audio_files WHERE book_id = ? ORDER BY ord, id').bind(id).all();
+  return { book: b, files: rows.results || [] };
+}
+
+async function audioCount(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'audio_books_count'").first();
+    return parseInt((row && row.value) || '0', 10) || 0;
+  } catch (e) { return 0; }
+}
+
+// Delivers one audiobook file. copyMessage is a server-side copy of a message
+// that already lives on Telegram's servers, so the 20 MB getFile / 50 MB upload
+// caps do not apply here: the file arrives at full size. If Telegram refuses
+// the copy (a file above the 2 GB per-file ceiling, or the bot losing its admin
+// seat in the channel), the user still gets a button that opens the source post.
+async function storeChannel(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'audio_store_channel'").first();
+    if (row && row.value) return row.value;
+  } catch (e) {}
+  return env.STORE_CHANNEL || '';
+}
+
+async function deliverAudio(env, settings, chatId, file) {
+  const protect = settings.protect_content === '1';
+  const name = String(file.file_name || file.title || 'ملف صوتي');
+  // 1) The bot's own copy: the file was forwarded into our storage channel and
+  //    the bot received it, so this file_id sends it straight away, at any size
+  //    Telegram itself accepts, with the audio title/performer kept.
+  if (file.file_id) {
+    const cap = fileCaption({ file_name: name, title: file.title, ext: file.ext }, env);
+    const isAudio = ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'aac', 'wav', 'flac', 'mpeg'].includes(String(file.ext || '').toLowerCase());
+    const r = await tg(env, isAudio ? 'sendAudio' : 'sendDocument', isAudio
+      ? { chat_id: chatId, audio: file.file_id, caption: cap, duration: Number(file.dur) || 0,
+          performer: String(file.performer || '').slice(0, 64), title: String(file.title || name).slice(0, 64), protect_content: protect }
+      : { chat_id: chatId, document: file.file_id, caption: cap, protect_content: protect });
+    if (r && r.ok) return r;
+  }
+  // 2) Not indexed yet: copy the message out of the storage channel, then out of
+  //    the source channel. Both are server-side copies: nothing is downloaded.
+  const store = await storeChannel(env);
+  const tries = [];
+  if (file.store_msg && store) tries.push([store, file.store_msg]);
+  if (file.ch && file.msg) tries.push([file.ch, file.msg]);
+  for (const [ch, mid] of tries) {
+    const r = await tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: '@' + ch, message_id: mid, protect_content: protect });
+    if (r && r.ok) {
+      try {
+        const id2 = r.result && r.result.message_id;
+        if (id2) await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: id2, caption: fileCaption({ file_name: name, title: file.title, ext: file.ext }, env) });
+      } catch (e) {}
+      return r;
+    }
+    console.error('audio copy failed:', ch, mid, (r && r.description) || '');
+  }
+  return tg(env, 'sendMessage', {
+    chat_id: chatId,
+    text: `🎧 ${name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_+/g, ' ')}\n📎 ${fmtSize(file.size_bytes)}\n\nالملف موجود في قناة الكتب الصوتية:`,
+    reply_markup: { inline_keyboard: [[{ text: '⬇️ فتح الملف في القناة', url: file.link || ('https://t.me/' + (file.ch || AUDIO_CH) + '/' + file.msg) }]] },
+  });
+}
+
 // ---------- crawler ingest ----------
 async function handleIngest(env, request) {
   const auth = request.headers.get('authorization') || '';
@@ -3303,6 +3646,155 @@ async function handleIngest(env, request) {
       'SELECT username, last_message_id, bot_member, backfill_cursor FROM channels WHERE active = 1 ORDER BY username'
     ).all();
     return json({ channels: rows.results || [] }, 200, false);
+  }
+
+  // Which storage channel the forwarder fills, and how far it has got.
+  if (request.method === 'POST' && url.pathname === '/ingest/audio/store-channel') {
+    const b = await request.json().catch(() => ({}));
+    const u = String(b.username || '').replace(/^@/, '').trim();
+    if (!u) return json({ error: 'bad username' }, 400, false);
+    await env.DB.prepare("INSERT INTO settings(key, value) VALUES('audio_store_channel', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(u).run();
+    return json({ ok: true, channel: u }, 200, false);
+  }
+
+  // The next source messages that still have no stored copy, in source order:
+  // the forwarder asks for a page, forwards it, reports back, asks again. A
+  // restart therefore resumes exactly where it stopped.
+  if (request.method === 'GET' && url.pathname === '/ingest/audio/manifest') {
+    const ch = String(url.searchParams.get('channel') || AUDIO_CH);
+    const limit = Math.min(2000, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
+    const rows = await env.DB.prepare(
+      'SELECT msg, ord, size_bytes, title, performer, descr, file_name, ext, dur FROM audio_files WHERE ch = ? AND store_msg = 0 ORDER BY msg LIMIT ?'
+    ).bind(ch, limit).all();
+    // Covers travel the same way: forwarded into the storage channel, so the bot
+    // gets their file_id and /cover/<id> can serve them.
+    const covs = await env.DB.prepare(
+      'SELECT cover_msg FROM audio_books WHERE ch = ? AND cover_msg > 0 AND cover_msg_store = 0 ORDER BY cover_msg LIMIT 200'
+    ).bind(ch).all();
+    const done = await env.DB.prepare('SELECT COUNT(*) AS c FROM audio_files WHERE ch = ? AND store_msg > 0').bind(ch).first();
+    const total = await env.DB.prepare('SELECT COUNT(*) AS c FROM audio_files WHERE ch = ?').bind(ch).first();
+    return json({
+      items: rows.results || [], covers: (covs.results || []).map(r => r.cover_msg),
+      done: (done && done.c) || 0, total: (total && total.c) || 0,
+    }, 200, false);
+  }
+
+  // The forwarder reports the storage message id it got for each source
+  // message; the bot's own file_id (from the storage channel post) is attached
+  // in the same step when it has arrived already.
+  if (request.method === 'POST' && url.pathname === '/ingest/audio-store') {
+    const b = await request.json().catch(() => null);
+    if (!b || !Array.isArray(b.pairs)) return json({ error: 'bad body' }, 400, false);
+    const ch = String(b.channel || AUDIO_CH);
+    let n = 0, withId = 0;
+    for (const pr of b.pairs.slice(0, 300)) {
+      const src = Number(pr.src) || 0, store = Number(pr.store) || 0;
+      if (!src || !store) continue;
+      const st = await env.DB.prepare('SELECT file_id FROM audio_store WHERE store_msg = ?').bind(store).first();
+      const fid = (st && st.file_id) || '';
+      const r = await env.DB.prepare('UPDATE audio_files SET store_msg = ?, file_id = ? WHERE ch = ? AND msg = ?')
+        .bind(store, fid, ch, src).run();
+      if (r && r.meta && r.meta.changes > 0) n++;
+      // A cover post is not an audio file: it updates the book instead.
+      const c = await env.DB.prepare('UPDATE audio_books SET cover_msg_store = ?, cover_file_id = ? WHERE ch = ? AND cover_msg = ?')
+        .bind(store, fid, ch, src).run();
+      if (c && c.meta && c.meta.changes > 0) n++;
+      if (fid) withId++;
+    }
+    if (n) await addWriteUsage(env, n);
+    return json({ ok: true, updated: n, with_file_id: withId }, 200, false);
+  }
+
+  // ---- audiobooks ingest (scripts/audio_catalog.py + audio_ingest.py) ----
+  // Chunked on purpose: the caller posts a few dozen books per request, so no
+  // single call runs long enough to hit a Worker limit, and a re-run is cheap
+  // because a book whose file count and total size already match is skipped.
+  if (request.method === 'POST' && url.pathname === '/ingest/audio') {
+    if (!(await mayWriteNonEssential(env))) {
+      return json({ error: 'write_budget', books: 0 }, 429, false);
+    }
+    const b = await request.json().catch(() => null);
+    if (!b || !Array.isArray(b.books)) return json({ error: 'bad body' }, 400, false);
+    const ch = String(b.channel || AUDIO_CH);
+    let books = 0, files = 0, skipped = 0, writes = 0;
+    for (const bk of b.books.slice(0, 60)) {
+      const first = Number(bk.first_msg) || 0;
+      if (!first) continue;
+      const fl = Array.isArray(bk.files) ? bk.files.filter(f => Number(f.msg) > 0) : [];
+      if (!fl.length) continue;
+      const totalSize = fl.reduce((a, f) => a + (Number(f.size) || 0), 0);
+      const totalDur = fl.reduce((a, f) => a + (Number(f.dur) || 0), 0);
+      const prev = await env.DB.prepare('SELECT id, files_count, total_size FROM audio_books WHERE ch = ? AND first_msg = ?').bind(ch, first).first();
+      if (prev && Number(prev.files_count) === fl.length && Number(prev.total_size) === totalSize) { skipped++; continue; }
+      const title = String(bk.title || '').slice(0, 300) || ('كتاب صوتي ' + first);
+      const header = String(bk.header || '').slice(0, 1500);
+      await env.DB.prepare(
+        `INSERT INTO audio_books(ch, first_msg, cover_msg, title, title_norm, author, header, date, files_count, total_size, total_dur)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(ch, first_msg) DO UPDATE SET
+           cover_msg = CASE WHEN excluded.cover_msg > 0 THEN excluded.cover_msg ELSE audio_books.cover_msg END,
+           title = excluded.title, title_norm = excluded.title_norm, author = excluded.author,
+           header = excluded.header, date = excluded.date, files_count = excluded.files_count,
+           total_size = excluded.total_size, total_dur = excluded.total_dur`
+      ).bind(ch, first, Number(bk.cover_msg) || 0, title, norm(title), String(bk.author || '').slice(0, 200),
+        header, String(bk.date || '').slice(0, 30), fl.length, totalSize, totalDur).run();
+      writes++;
+      const row = await env.DB.prepare('SELECT id FROM audio_books WHERE ch = ? AND first_msg = ?').bind(ch, first).first();
+      const bid = row && row.id;
+      if (!bid) continue;
+      // Rows are upserted, never wiped: store_msg/file_id record hours of upload
+      // work and must survive a catalog refresh. Only rows the catalog no longer
+      // has for this book are dropped.
+      const keep = fl.map(f => Number(f.msg) || 0).filter(Boolean);
+      let ord = 0;
+      for (let i = 0; i < fl.length; i += 20) {
+        const stmts = fl.slice(i, i + 20).map(f => env.DB.prepare(
+          `INSERT INTO audio_files(book_id, ch, msg, ord, title, performer, descr, file_name, ext, size_bytes, dur, link)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(ch, msg) DO UPDATE SET
+             book_id = excluded.book_id, ord = excluded.ord, title = excluded.title,
+             performer = excluded.performer, descr = excluded.descr, file_name = excluded.file_name,
+             ext = excluded.ext, size_bytes = excluded.size_bytes, dur = excluded.dur, link = excluded.link`
+        ).bind(bid, ch, Number(f.msg) || 0, ord++, String(f.title || '').slice(0, 300), String(f.performer || '').slice(0, 200),
+          String(f.descr || '').slice(0, 1500), String(f.file_name || '').slice(0, 400), String(f.ext || '').slice(0, 12),
+          Number(f.size) || 0, Number(f.dur) || 0, `https://t.me/${ch}/${Number(f.msg) || 0}`));
+        await env.DB.batch(stmts);
+      }
+      if (keep.length) {
+        const marks = keep.map(() => '?').join(',');
+        await env.DB.prepare(`DELETE FROM audio_files WHERE book_id = ? AND msg NOT IN (${marks})`)
+          .bind(bid, ...keep).run();
+      }
+      files += fl.length;
+      writes += fl.length + 1;
+      books++;
+    }
+    try {
+      const c = await env.DB.prepare('SELECT COUNT(*) AS c FROM audio_books').first();
+      await env.DB.prepare("INSERT INTO settings(key, value) VALUES('audio_books_count', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(String((c && c.c) || 0)).run();
+    } catch (e) {}
+    if (writes) await addWriteUsage(env, writes);
+    return json({ ok: true, books, files, skipped }, 200, false);
+  }
+
+  // Cover file ids: the covers live in the source channel and the bot cannot
+  // read an old post, so they are pulled once (scripts/audio_covers.py) and
+  // stored here; /cover/<book id> then serves the picture from the edge cache.
+  if (request.method === 'POST' && url.pathname === '/ingest/audio-covers') {
+    const b = await request.json().catch(() => null);
+    if (!b || !Array.isArray(b.covers)) return json({ error: 'bad body' }, 400, false);
+    const ch = String(b.channel || AUDIO_CH);
+    let n = 0;
+    for (const c of b.covers.slice(0, 200)) {
+      const first = Number(c.book) || 0;
+      const fid = String(c.file_id || '');
+      if (!first || !fid) continue;
+      const r = await env.DB.prepare('UPDATE audio_books SET cover_file_id = ? WHERE ch = ? AND first_msg = ?').bind(fid, ch, first).run();
+      if (r && r.meta && r.meta.changes > 0) n++;
+    }
+    if (n) await addWriteUsage(env, n);
+    return json({ ok: true, updated: n }, 200, false);
   }
 
   if (request.method !== 'POST') return json({ error: 'method' }, 405, false);
@@ -3456,6 +3948,34 @@ async function handleFetch(request, env, ctx) {
     // Direct download: streams the file straight from Telegram (Bot API getFile)
     // so a tap on "تحميل" saves it without opening the bot. The Bot API cannot
     // download files over 20 MB, so bigger ones fall back to the bot deep link.
+    // Book covers: the photo lives in the source channel. The bot cannot read an
+    // old channel post, so the cover's file_id is recorded once by the ingest
+    // (scripts/audio_covers.py) and served from here, cached at the edge.
+    if (path.startsWith('/cover/')) {
+      const bid = parseInt(path.slice(7), 10);
+      if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
+      let b = null;
+      try { b = await env.DB.prepare('SELECT id, cover_file_id, cover_url FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; }
+      if (!b) return new Response('', { status: 404 });
+      if (b.cover_url) return Response.redirect(b.cover_url, 302);
+      if (!b.cover_file_id) return new Response('', { status: 404 });
+      const ck = new Request('https://covercache.internal/' + encodeURIComponent(b.cover_file_id));
+      try { const hit = await caches.default.match(ck); if (hit) return hit; } catch (e) {}
+      const gf = await tg(env, 'getFile', { file_id: b.cover_file_id });
+      if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return new Response('', { status: 404 });
+      const up = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
+      if (!up.ok) return new Response('', { status: 404 });
+      const res = new Response(up.body, {
+        headers: {
+          'content-type': up.headers.get('content-type') || 'image/jpeg',
+          'cache-control': 'public, max-age=604800, immutable',
+          'x-robots-tag': 'noindex',
+        },
+      });
+      try { ctx.waitUntil(caches.default.put(ck, res.clone())); } catch (e) {}
+      return res;
+    }
+
     if (path.startsWith('/d/')) {
       const did = parseInt(path.slice(3), 10);
       const botDeep = `${env.BOT_USERNAME ? 'https://t.me/' + env.BOT_USERNAME : 'https://t.me/ISLAMIC_BOOKS_LIBRbot'}?start=dl_${did}`;
