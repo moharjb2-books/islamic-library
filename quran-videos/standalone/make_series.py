@@ -20,6 +20,10 @@ def human(n):
     return "%.2f MB" % (n/1048576) if n >= 1048576 else "%d KB" % round(n/1024)
 
 def encode(src, dst, bitrate):
+    if dst.endswith(".m4a"):
+        subprocess.run(["ffmpeg","-v","error","-y","-i",src,"-vn","-ac","1","-c:a","aac",
+                        "-b:a",bitrate,"-movflags","+faststart","-map_metadata","-1","-f","mp4",dst], check=True)
+        return
     if src.lower().endswith((".opus", ".ogg")):
         import shutil; shutil.copyfile(src, dst); return
     subprocess.run(["ffmpeg","-v","error","-y","-i",src,"-ac","1","-c:a","libopus",
@@ -60,9 +64,11 @@ b.addEventListener("click",function(){play(it,b)});li.appendChild(b);list.append
 
 EMBED_JS = """
 document.querySelectorAll(".item").forEach(function(b){b.addEventListener("click",function(){
-a.src="data:audio/ogg;base64,"+b.dataset.b64;a.load();var p=a.play();if(p&&p.catch)p.catch(function(){});
+a.src="data:__MIME__;base64,"+b.dataset.b64;a.load();var p=a.play();if(p&&p.catch)p.catch(function(){});
 now.innerHTML="بتسمع: <b>"+b.dataset.title+"</b>";});});
 </script></body>"""
+
+MIME = ["audio/ogg"]
 
 def embedded_page(template, title, lessons, out_dir):
     rows = []
@@ -71,9 +77,10 @@ def embedded_page(template, title, lessons, out_dir):
         rows.append('<li><button class="item" data-b64="%s" data-title="%s"><span class="n">%s</span>'
                     '<span><span class="t">%s</span><span class="s">%s</span></span></button></li>'
                     % (b64, l["title"], l["n"], l["title"], l["sub"]))
-    page = template.replace("__TITLE__", title).replace("__BASE__", "").replace("__DATA__", "[]")
+    page = template.replace("__MIME__", MIME[0]).replace("__TITLE__", title).replace("__BASE__", "").replace("__DATA__", "[]")
     page = page.replace('<ul id="list"></ul>', '<ul id="list">' + "".join(rows) + "</ul>")
-    return page.replace("</script></body>", EMBED_JS)
+    page = page.replace("</script></body>", EMBED_JS)
+    return page.replace("__MIME__", MIME[0])
 
 def main():
     ap = argparse.ArgumentParser()
@@ -87,6 +94,7 @@ def main():
     ap.add_argument("--split", type=int, default=0)
     ap.add_argument("--zip", dest="zip_out")
     ap.add_argument("--map")
+    ap.add_argument("--fmt", default="opus", choices=["opus","m4a"])
     ap.add_argument("--limit", type=int, default=0)
     a = ap.parse_args()
 
@@ -113,7 +121,8 @@ def main():
             m = re.match(r"(\d+)[-_ ]?(.*)$", stem)
             num, rest = (m.group(1), m.group(2)) if m else (str(i), stem)
             title = rest.replace("-", " ").strip() or ("الدرس " + num)
-        dst = os.path.join(audio_dir, "%03d.opus" % int(num))
+        ext = ".m4a" if a.fmt == "m4a" else ".opus"
+        dst = os.path.join(audio_dir, "%03d%s" % (int(num), ext))
         if not os.path.exists(dst):
             encode(src, dst, a.bitrate)
         dur = probe(dst); size = os.path.getsize(dst); total += size; total_src += os.path.getsize(src)
@@ -146,6 +155,7 @@ def main():
     open(os.path.join(a.out, "feed.xml"), "w", encoding="utf-8").write(feed)
     print("playlist.m3u + feed.xml written")
 
+    MIME[0] = "audio/mp4" if a.fmt == "m4a" else "audio/ogg"
     if a.single:
         open(a.single, "w", encoding="utf-8").write(embedded_page(PLAYER, a.title, lessons, a.out))
         print("single %s %s" % (a.single, human(os.path.getsize(a.single))))

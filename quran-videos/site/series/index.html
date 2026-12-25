@@ -2,31 +2,56 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101413"><meta name="robots" content="noindex, nofollow">
 <title>شرح أخصر المختصرات — الشيخ محمد باجابر</title><style>
-:root{color-scheme:dark;--bg:#101413;--card:#182220;--line:#26332f;--ink:#f2f5f3;--ink2:#9db0a9;--accent:#5fd0a8}
-*{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--ink)}
+:root{color-scheme:dark;--bg:#0f1312;--card:#182220;--line:#26332f;--ink:#f2f5f3;--ink2:#9db0a9;--accent:#5fd0a8}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink)}
 body{font-family:-apple-system,"Segoe UI",Roboto,"Noto Naskh Arabic",Tahoma,sans-serif;-webkit-text-size-adjust:100%}
-.wrap{max-width:720px;margin:0 auto;padding:16px 14px 34px}
-h1{font-size:21px;margin:6px 0 4px;font-weight:700}p.lead{margin:0 0 12px;color:var(--ink2);font-size:13px;line-height:1.6}
-audio{width:100%;display:block;margin:6px 0 10px}
-.now{font-size:13px;color:var(--ink2);min-height:18px;margin:0 2px 8px}.now b{color:var(--ink)}
-ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-button.item{display:flex;gap:10px;align-items:center;width:100%;text-align:right;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 10px;color:inherit;font:inherit;cursor:pointer}
-button.item[aria-current="true"]{border-color:var(--accent)}
-.n{flex:0 0 34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:13px;background:linear-gradient(135deg,#1b2a26,#22362f)}
-.t{display:block;font-size:14.5px;font-weight:600;line-height:1.4}.s{display:block;margin-top:2px;font-size:11.5px;color:var(--ink2)}
-footer{margin-top:20px;font-size:12px;color:var(--ink2);line-height:1.7}
+.wrap{max-width:720px;margin:0 auto;padding:14px 12px 40px}
+h1{font-size:19px;margin:4px 0 6px;line-height:1.4}
+p.lead{margin:0 0 14px;color:var(--ink2);font-size:12.5px}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.card.playing{border-color:var(--accent)}
+.head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.num{flex:0 0 30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+color:var(--accent);font-size:13px;background:linear-gradient(135deg,#1b2a26,#22362f)}
+.ttl{flex:1;font-size:14px;font-weight:600;line-height:1.35}
+.dur{color:var(--ink2);font-size:11.5px;white-space:nowrap}
+audio{width:100%;height:38px;display:block}
 </style></head><body><div class="wrap">
-<h1>شرح أخصر المختصرات — الشيخ محمد باجابر</h1><p class="lead">19 درس · اضغط على أي درس يشتغل على طول، من غير تحميل.</p>
-<audio id="a" controls preload="none"></audio><p class="now" id="now">اختار درس من القايمة.</p>
-<ul id="list"></ul>
-<footer>الشيخ محمد باجابر · الصفحة مشغّل بس.</footer></div><script>
-var BASE="https://quran-videos.moharjb2.workers.dev/v/7a36cc6d4698e20e1cfecb66b9c425a0/series/";var LESSONS=[{"n": "6", "title": "فصل في فروض الوضوء وسننه", "file": "audio/006.opus", "sub": "الشيخ محمد باجابر · 24:45"}, {"n": "7", "title": "فصل في المسح على الخفين", "file": "audio/007.opus", "sub": "الشيخ محمد باجابر · 16:11"}, {"n": "8", "title": "فصل في نواقض الوضوء", "file": "audio/008.opus", "sub": "الشيخ محمد باجابر · 21:38"}, {"n": "9", "title": "فصل في موجبات الغسل", "file": "audio/009.opus", "sub": "الشيخ محمد باجابر · 12:19"}, {"n": "10", "title": "فصل في التيمم", "file": "audio/010.opus", "sub": "الشيخ محمد باجابر · 19:22"}, {"n": "11", "title": "فصل في النجاسات الحكمية", "file": "audio/011.opus", "sub": "الشيخ محمد باجابر · 24:43"}, {"n": "12", "title": "فصل في الحيض", "file": "audio/012.opus", "sub": "الشيخ محمد باجابر · 40:17"}, {"n": "13", "title": "شروط وجوب الصلاة وحكم تأخيرها وجحودها", "file": "audio/013.opus", "sub": "الشيخ محمد باجابر · 11:44"}, {"n": "14", "title": "فصل في الأذان والإقامة", "file": "audio/014.opus", "sub": "الشيخ محمد باجابر · 9:02"}, {"n": "15", "title": "فصل في شروط صحة الصلاة", "file": "audio/015.opus", "sub": "الشيخ محمد باجابر · 44:23"}, {"n": "16", "title": "فصل في آداب المشي إلى المسجد وصفة الصلاة ومكروهاتها", "file": "audio/016.opus", "sub": "الشيخ محمد باجابر · 28:50"}, {"n": "17", "title": "فصل في أركان الصلاة وواجباتها", "file": "audio/017.opus", "sub": "الشيخ محمد باجابر · 6:32"}, {"n": "18", "title": "فصل في سجود السهو", "file": "audio/018.opus", "sub": "الشيخ محمد باجابر · 19:14"}, {"n": "19", "title": "فصل في صلاة التطوع وأوقات النهي", "file": "audio/019.opus", "sub": "الشيخ محمد باجابر · 25:43"}, {"n": "20", "title": "فصل في صلاة الجماعة", "file": "audio/020.opus", "sub": "الشيخ محمد باجابر · 13:45"}, {"n": "21", "title": "فصل في أحكام الإمامة والائتمام والمعذورين بترك الجمعة والجماعة", "file": "audio/021.opus", "sub": "الشيخ محمد باجابر · 25:04"}, {"n": "22", "title": "فصل في صلاة أهل الأعذار", "file": "audio/022.opus", "sub": "الشيخ محمد باجابر · 4:03"}, {"n": "23", "title": "فصل في الجمع والقصر وصلاة الخوف", "file": "audio/023.opus", "sub": "الشيخ محمد باجابر · 14:12"}, {"n": "24", "title": "فصل في صلاة الجمعة", "file": "audio/024.opus", "sub": "الشيخ محمد باجابر · 26:48"}];
-var a=document.getElementById("a"),list=document.getElementById("list"),now=document.getElementById("now");
-function play(it,btn){a.src=BASE+it.file;a.load();var p=a.play();if(p&&p.catch)p.catch(function(){});
-now.innerHTML="بتسمع: <b>"+it.title+"</b>";var b=list.querySelectorAll(".item");
-for(var i=0;i<b.length;i++)b[i].setAttribute("aria-current",b[i]===btn?"true":"false");}
-LESSONS.forEach(function(it){var li=document.createElement("li");var b=document.createElement("button");
-b.className="item";b.type="button";b.setAttribute("aria-current","false");
-b.innerHTML='<span class="n">'+it.n+'</span><span><span class="t">'+it.title+'</span><span class="s">'+it.sub+'</span></span>';
-b.addEventListener("click",function(){play(it,b)});li.appendChild(b);list.appendChild(li);});
+<h1>شرح أخصر المختصرات — الشيخ محمد باجابر</h1>
+<p class="lead">20 درس · اضغط تشغيل في أي درس — الصوت بيبث جوه الصفحة، وبيكمل لوحده على الدرس اللي بعده.</p>
+<ul>
+<li class="card" id="l6"><div class="head"><span class="num">6</span><span class="ttl">فصل في فروض الوضوء وسننه</span><span class="dur">24:45</span></div><audio controls preload="none" playsinline src="audio/006.m4a" data-i="0"></audio></li>
+<li class="card" id="l7"><div class="head"><span class="num">7</span><span class="ttl">فصل في المسح على الخفين</span><span class="dur">16:11</span></div><audio controls preload="none" playsinline src="audio/007.m4a" data-i="1"></audio></li>
+<li class="card" id="l8"><div class="head"><span class="num">8</span><span class="ttl">فصل في نواقض الوضوء</span><span class="dur">21:38</span></div><audio controls preload="none" playsinline src="audio/008.m4a" data-i="2"></audio></li>
+<li class="card" id="l9"><div class="head"><span class="num">9</span><span class="ttl">فصل في موجبات الغسل</span><span class="dur">12:19</span></div><audio controls preload="none" playsinline src="audio/009.m4a" data-i="3"></audio></li>
+<li class="card" id="l10"><div class="head"><span class="num">10</span><span class="ttl">فصل في التيمم</span><span class="dur">19:22</span></div><audio controls preload="none" playsinline src="audio/010.m4a" data-i="4"></audio></li>
+<li class="card" id="l11"><div class="head"><span class="num">11</span><span class="ttl">فصل في النجاسات الحكمية</span><span class="dur">24:43</span></div><audio controls preload="none" playsinline src="audio/011.m4a" data-i="5"></audio></li>
+<li class="card" id="l12"><div class="head"><span class="num">12</span><span class="ttl">فصل في الحيض</span><span class="dur">40:17</span></div><audio controls preload="none" playsinline src="audio/012.m4a" data-i="6"></audio></li>
+<li class="card" id="l13"><div class="head"><span class="num">13</span><span class="ttl">شروط وجوب الصلاة وحكم تأخيرها وجحودها</span><span class="dur">11:44</span></div><audio controls preload="none" playsinline src="audio/013.m4a" data-i="7"></audio></li>
+<li class="card" id="l14"><div class="head"><span class="num">14</span><span class="ttl">فصل في الأذان والإقامة</span><span class="dur">9:02</span></div><audio controls preload="none" playsinline src="audio/014.m4a" data-i="8"></audio></li>
+<li class="card" id="l15"><div class="head"><span class="num">15</span><span class="ttl">فصل في شروط صحة الصلاة</span><span class="dur">44:23</span></div><audio controls preload="none" playsinline src="audio/015.m4a" data-i="9"></audio></li>
+<li class="card" id="l16"><div class="head"><span class="num">16</span><span class="ttl">فصل في آداب المشي إلى المسجد وصفة الصلاة ومكروهاتها</span><span class="dur">28:50</span></div><audio controls preload="none" playsinline src="audio/016.m4a" data-i="10"></audio></li>
+<li class="card" id="l17"><div class="head"><span class="num">17</span><span class="ttl">فصل في أركان الصلاة وواجباتها</span><span class="dur">6:32</span></div><audio controls preload="none" playsinline src="audio/017.m4a" data-i="11"></audio></li>
+<li class="card" id="l18"><div class="head"><span class="num">18</span><span class="ttl">فصل في سجود السهو</span><span class="dur">19:14</span></div><audio controls preload="none" playsinline src="audio/018.m4a" data-i="12"></audio></li>
+<li class="card" id="l19"><div class="head"><span class="num">19</span><span class="ttl">فصل في صلاة التطوع وأوقات النهي</span><span class="dur">25:43</span></div><audio controls preload="none" playsinline src="audio/019.m4a" data-i="13"></audio></li>
+<li class="card" id="l20"><div class="head"><span class="num">20</span><span class="ttl">فصل في صلاة الجماعة</span><span class="dur">13:45</span></div><audio controls preload="none" playsinline src="audio/020.m4a" data-i="14"></audio></li>
+<li class="card" id="l21"><div class="head"><span class="num">21</span><span class="ttl">فصل في أحكام الإمامة والائتمام والمعذورين بترك الجمعة والجماعة</span><span class="dur">25:04</span></div><audio controls preload="none" playsinline src="audio/021.m4a" data-i="15"></audio></li>
+<li class="card" id="l22"><div class="head"><span class="num">22</span><span class="ttl">فصل في صلاة أهل الأعذار</span><span class="dur">4:03</span></div><audio controls preload="none" playsinline src="audio/022.m4a" data-i="16"></audio></li>
+<li class="card" id="l23"><div class="head"><span class="num">23</span><span class="ttl">فصل في الجمع والقصر وصلاة الخوف</span><span class="dur">14:12</span></div><audio controls preload="none" playsinline src="audio/023.m4a" data-i="17"></audio></li>
+<li class="card" id="l24"><div class="head"><span class="num">24</span><span class="ttl">فصل في صلاة الجمعة</span><span class="dur">26:48</span></div><audio controls preload="none" playsinline src="audio/024.m4a" data-i="18"></audio></li>
+<li class="card" id="l25"><div class="head"><span class="num">25</span><span class="ttl">فصل في صلاة العيدين</span><span class="dur">12:42</span></div><audio controls preload="none" playsinline src="audio/025.m4a" data-i="19"></audio></li>
+</ul></div>
+<script>
+var A=[].slice.call(document.querySelectorAll("audio"));
+function stopOthers(cur){A.forEach(function(a){if(a!==cur){a.pause();a.closest(".card").classList.remove("playing");}});}
+A.forEach(function(a){
+  a.addEventListener("play",function(){stopOthers(a);a.closest(".card").classList.add("playing");});
+  a.addEventListener("pause",function(){a.closest(".card").classList.remove("playing");});
+  a.addEventListener("ended",function(){
+    a.closest(".card").classList.remove("playing");
+    var i=parseInt(a.dataset.i,10),nx=A[i+1];
+    if(nx){nx.closest(".card").scrollIntoView({block:"center"});var p=nx.play();if(p&&p.catch)p.catch(function(){});}
+  });
+});
 </script></body></html>

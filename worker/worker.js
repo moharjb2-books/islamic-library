@@ -2212,6 +2212,10 @@ async function handleUpdate(env, update, ctx2) {
         if (Number.isFinite(id) && id > 0) {
           const file = await getFileById(env, id);
           if (file) {
+            defer(ctx2, tg(env, 'setChatMenuButton', {
+              chat_id: chatId,
+              menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } },
+            }));
             await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 الكتاب المطلوب من رابط المشاركة:' });
             return deliverFile(env, settings, chatId, file);
           }

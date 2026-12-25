@@ -114,7 +114,8 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 }
 .dl.link { background: #fff; color: var(--brand); border: 1.5px solid var(--brand); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.dl.share { background: #fff; color: var(--brand); border: 1.5px solid var(--brand); }
+.actions .dl { flex: 1 1 0; justify-content: center; min-width: 0; }
+.dl svg { width: 15px; height: 15px; flex: none; }
 .fav { background: none; border: 0; cursor: pointer; font-size: 20px; color: var(--gold); padding: 2px 6px; }
 
 .stats {
@@ -288,6 +289,7 @@ function colorFor(title) {
   return LETTER_COLORS[h % LETTER_COLORS.length];
 }
 
+const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg>';
 function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
@@ -304,7 +306,7 @@ function cardHtml(f) {
         <span class="tag ext">${esc((f.ext || 'ملف').toUpperCase())}</span>
         <span class="tag size">${esc(f.size)}</span>
       </div>
-      <div class="actions">${btn}<button class="dl share" onclick="shareBook(${f.id})">🔗 مشاركة</button></div>
+      <div class="actions">${btn}<button class="dl share" onclick="shareBook(${f.id})">${SHARE_ICON} مشاركة</button></div>
     </div>
     <div class="letter" style="background:${colorFor(f.title)}">${esc(letterFor(f.title))}</div>
   </div>`;
