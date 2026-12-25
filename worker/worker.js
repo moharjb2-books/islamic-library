@@ -2536,7 +2536,8 @@ async function handleUpdate(env, update, ctx2) {
         return;
       }
       const b = r.book, files = r.files;
-      const head = `🎧 ${b.title}` + (b.author ? `\n🎙 ${b.author}` : '')
+      const rawTitle = String(b.title || '');
+      const head = `🎧 ${cleanBookTitle(rawTitle)}` + (b.author ? `\n🎙 ${b.author}` : '')
         + `\n\n📁 ${files.length} ملف · ⏱ ${fmtDur(b.total_dur)} · 💾 ${fmtSize(b.total_size)}`;
       if (off === 0) {
         // The cover: the bot's own copy when the covers have been pulled, else
@@ -2550,7 +2551,7 @@ async function handleUpdate(env, update, ctx2) {
           const cp = await tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: '@' + (b.ch || AUDIO_CH), message_id: b.cover_msg });
           sent = Boolean(cp && cp.ok);
         }
-        if (sent && b.header && b.header !== b.title) {
+        if (sent && b.header && b.header !== rawTitle) {
           await tg(env, 'sendMessage', { chat_id: chatId, text: String(b.header).slice(0, 3800) });
         }
       }
@@ -3509,11 +3510,27 @@ function fmtDur(sec) {
   return `${m} د`;
 }
 
+// The channel writes its category hashtags inside its own header line
+// ("كتاب انتصار الحق #ابن سعدي"). The title people see drops them; the header
+// stays verbatim in the book's description, so nothing the source said is lost.
+function cleanBookTitle(t) {
+  const raw = String(t || '');
+  const out = raw
+    .split('\n')
+    .map(line => line.replace(/#[^\s].*$/, '').trim())   // the channel puts its hashtags at the end of the line
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s*[—–\-|:،,]\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return out.length >= 2 ? out : raw.trim();
+}
+
 function publicAudioBook(b) {
   const dur = Number(b.total_dur) || 0;
   return {
     id: b.id,
-    title: b.title,
+    title: cleanBookTitle(b.title),
     author: b.author || '',
     header: b.header || '',
     files: Number(b.files_count) || 0,
