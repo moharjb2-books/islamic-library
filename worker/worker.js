@@ -3468,7 +3468,10 @@ async function handleFetch(request, env, ctx) {
       if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return Response.redirect(botDeep, 302);
       const upstream = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
       if (!upstream.ok) return Response.redirect(botDeep, 302);
-      const clean = String(row.file_name || row.title || ('book-' + did)).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
+      // The saved file keeps the book's real name: no underscores, no stray
+      // separators, only the characters a file system rejects are replaced.
+      const clean = String(row.file_name || row.title || ('book-' + did))
+        .replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || ('book-' + did);
       return new Response(upstream.body, {
         headers: {
           'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
