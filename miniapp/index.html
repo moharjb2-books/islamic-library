@@ -421,7 +421,9 @@ async function loadLatest() {
 }
 async function loadFavs() {
   const r = await api('/api/favs');
-  state.items = r.items || []; state.counts = null; state.hasMore = false; state.suggestions = null; state.external = null;
+  // /api/favs returns the stored title (file name included); show it like the
+  // search list does: no extension, underscores as spaces.
+  state.items = (r.items || []).map(f => ({ ...f, title: String(f.title || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ') })); state.counts = null; state.hasMore = false; state.suggestions = null; state.external = null;
   (r.items || []).forEach(f => state.favs[f.id] = true);
   render();
 }
@@ -524,7 +526,7 @@ function resultsHtml() {
       + extLinksHtml(state.q) + `</div>`;
   }
   // Cards only in search results: no heading above the list.
-  const head = (!state.q && state.tab === 'search') ? `<div class="sec-head"><h2>أحدث الإضافات</h2></div>` : '';
+  const head = (!state.q && state.tab === 'search' && !state.favOnly) ? `<div class="sec-head"><h2>أحدث الإضافات</h2></div>` : '';
   // External books merge into the same list right after the channel books:
   // no section headers, and the "load more" button stays below everything.
   // External sites only on the final page of results (user's rule).
