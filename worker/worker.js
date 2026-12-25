@@ -2206,11 +2206,17 @@ async function handleUpdate(env, update, ctx2) {
         });
         return;
       }
-      // Deep link delivery: /start dl_<id>
-      if (param.startsWith('dl_')) {
-        const id = parseInt(param.slice(3), 10);
-        const file = await getFileById(env, id);
-        if (file) return deliverFile(env, settings, chatId, file);
+      // Deep link delivery: /start dl_<id> or /start book_<id> (share links)
+      if (param.startsWith('dl_') || param.startsWith('book_')) {
+        const id = parseInt(param.replace(/^(dl_|book_)/, ''), 10);
+        if (Number.isFinite(id) && id > 0) {
+          const file = await getFileById(env, id);
+          if (file) {
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 الكتاب المطلوب من رابط المشاركة:' });
+            return deliverFile(env, settings, chatId, file);
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الكتاب مش موجود في المكتبة دلوقتي (يمكن اتحذف أو الرابط قديم).' });
+        }
       }
       // Telegram refuses to keep a default web_app menu button on a fresh bot
       // (getChatMenuButton falls back to "commands"), so give every chat its
