@@ -2125,22 +2125,32 @@ async function handleUpdate(env, update, ctx2) {
       }
       const title = doc.file_name || msg.caption || 'ملف';
       const ext0 = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
+      const row = {
+        title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
+        ext: ext0, size_bytes: doc.file_size || 0,
+        channel: fwd, message_id: msg.forward_from_message_id || 0,
+        link: fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : '',
+        file_id: doc.file_id, delivery: 'file_id',
+      };
       let stored = true;
+      let queued = false;
       try {
-        await upsertFile(env, {
-          title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
-          ext: ext0, size_bytes: doc.file_size || 0,
-          channel: fwd, message_id: msg.forward_from_message_id || 0,
-          link: fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : '',
-          file_id: doc.file_id, delivery: 'file_id',
-        });
-      } catch (e) { stored = false; console.error('owner file upsert failed:', (e && e.message) || e); }
+        await upsertFile(env, row);
+      } catch (e) {
+        stored = false;
+        console.error('owner file upsert failed:', (e && e.message) || e);
+        // Never lose the book: keep it and let the minute cron write it once D1
+        // accepts writes again.
+        queued = await queueIngestRetry(env, row);
+      }
       const bt = title.replace(/\.[A-Za-z0-9]{1,5}$/, '');
       await tg(env, 'sendMessage', {
         chat_id: chatId,
         text: stored
           ? `✅ تم إضافة كتاب «${bt}»\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\nيظهر في البحث بعد التحديث القادم (دقائق).` + await totalLine()
-          : `⏳ استلمت «${bt}» — الداتابيز في صيانة مؤقتة لحد ٢ الفجر، والملف محفوظ عندي وهيتسجل تلقائي بعد كده ويظهر في البحث. مش محتاج تبعته تاني.` + await totalLine(),
+          : (queued
+            ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
+            : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
       return;
     }
@@ -2569,6 +2579,60 @@ const PENDING_DDL = `CREATE TABLE IF NOT EXISTS pending_files (
     decided_by INTEGER DEFAULT 0
   )`;
 const PENDING_IDX = 'CREATE INDEX IF NOT EXISTS idx_pending_status ON pending_files(status, id DESC)';
+// Owner upserts that failed (a D1 read lock, a write hiccup) used to be lost
+// while the bot promised they would be registered later. Keep them here and
+// drain them from the minute cron so a forwarded book is never dropped.
+const RETRY_DDL = `CREATE TABLE IF NOT EXISTS ingest_retry (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    title_norm TEXT DEFAULT '',
+    file_name TEXT DEFAULT '',
+    author TEXT DEFAULT '',
+    ext TEXT DEFAULT '',
+    size_bytes INTEGER DEFAULT 0,
+    channel TEXT DEFAULT '',
+    message_id INTEGER DEFAULT 0,
+    link TEXT DEFAULT '',
+    file_id TEXT DEFAULT '',
+    delivery TEXT DEFAULT 'file_id',
+    tries INTEGER DEFAULT 0,
+    created_at INTEGER DEFAULT (unixepoch()),
+    UNIQUE(channel, message_id, title_norm)
+  )`;
+let retryReady = false;
+async function queueIngestRetry(env, f) {
+  try {
+    if (!retryReady) { await env.DB.prepare(RETRY_DDL).run(); retryReady = true; }
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO ingest_retry(title, title_norm, file_name, author, ext, size_bytes, channel, message_id, link, file_id, delivery)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(f.title, norm(f.title), String(f.file_name || '').slice(0, 500), f.author || '', f.ext || '',
+      f.size_bytes || 0, f.channel || '', f.message_id || 0, f.link || '', f.file_id || '', f.delivery || 'file_id').run();
+    return true;
+  } catch (e) { console.error('retry queue failed:', (e && e.message) || e); return false; }
+}
+async function drainIngestRetry(env) {
+  let rows;
+  try { rows = await env.DB.prepare('SELECT * FROM ingest_retry ORDER BY id LIMIT 20').all(); } catch (e) { return 0; }
+  let done = 0;
+  for (const r of rows.results || []) {
+    try {
+      await upsertFile(env, {
+        title: r.title, file_name: r.file_name, author: r.author, ext: r.ext, size_bytes: r.size_bytes,
+        channel: r.channel, message_id: r.message_id, link: r.link, file_id: r.file_id, delivery: r.delivery,
+      });
+      await env.DB.prepare('DELETE FROM ingest_retry WHERE id = ?').bind(r.id).run();
+      done++;
+    } catch (e) {
+      try {
+        if ((r.tries || 0) >= 20) await env.DB.prepare('DELETE FROM ingest_retry WHERE id = ?').bind(r.id).run();
+        else await env.DB.prepare('UPDATE ingest_retry SET tries = tries + 1 WHERE id = ?').bind(r.id).run();
+      } catch (e2) {}
+      break;
+    }
+  }
+  return done;
+}
 let pendingReady = false;
 async function withPendingTable(env, fn) {
   if (pendingReady) return fn();
@@ -2805,7 +2869,9 @@ async function handleApi(env, request, path, ctx2) {
       kbSearch(env, usedQ, 3).catch(() => []),
     ]) : [[], [], []];
     const { items, hasMore } = sr;
-    const local = polishLocal(items, env.MAIN_CHANNEL, sr.fuzzy).filter(f => !garbledTitle(f.title));
+    // "Latest additions" is a date list: never re-order it by channel, or a book
+    // from any other source lands below the main channel's whole shelf.
+    const local = polishLocal(items, env.MAIN_CHANNEL, sr.fuzzy || !q).filter(f => !garbledTitle(f.title));
     if (q) {
       const u = await apiUser(env, request).catch(() => null);
       defer(ctx2, logSearch(env, u && u.id ? u.id : 0, usedQ, local.length));
@@ -3245,6 +3311,7 @@ export default {
         for (const r of rows.results || []) ctx.waitUntil(runBroadcastChunk(env, r.id));
         if (new Date().getUTCMinutes() % 30 === 0) ctx.waitUntil(recheckMemberships(env));
         if (new Date().getUTCMinutes() % 10 === 3) ctx.waitUntil(retryPendingExports(env).catch(() => {}));
+        ctx.waitUntil(drainIngestRetry(env).catch(() => {}));
       }
     } catch (e) { snapNote(); console.error('scheduled failed:', (e && e.stack) || e); }
   },
