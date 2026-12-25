@@ -2921,6 +2921,27 @@ async function handleApi(env, request, path, ctx2) {
     } catch (e) { return json({ item: null }); }
   }
 
+  // The download button does two things: the browser saves the file (/d/<id>)
+  // and the bot also drops the same file in the user's chat, so it stays in
+  // Telegram. File only, no extra text message.
+  if (path === '/api/send' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const user = await apiUser(env, request, body);
+    if (!user) return json({ error: 'unauthorized' }, 401);
+    const fid = parseInt(body.file_id, 10);
+    if (!fid) return json({ error: 'bad file_id' }, 400);
+    if (await bumpCounter('sendfile', user.id, 40)) {
+      return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
+    }
+    let row = null;
+    try { row = await getFileById(env, fid); } catch (e) { row = null; }
+    if (!row) return json({ error: 'not_found' }, 404);
+    try {
+      const r = await deliverFile(env, settings, user.id, row);
+      return json({ ok: Boolean(r && r.ok) });
+    } catch (e) { snapNote(); return json({ ok: false }); }
+  }
+
   if (path === '/api/me') {
     const user = await apiUser(env, request);
     if (!user) return json({ error: 'unauthorized' }, 401);
