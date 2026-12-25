@@ -2116,7 +2116,11 @@ async function handleUpdate(env, update, ctx2) {
       }
       const fwd = msg.forward_from_chat && msg.forward_from_chat.username
         ? msg.forward_from_chat.username.toLowerCase() : '';
-      if (!ingestOpen(settings2) && !sourceAllowed(fwd)) {
+      // settings2 is declared further down (bot-menu section); read the cached
+      // settings here instead, or this line throws and the whole update is
+      // swallowed with no reply.
+      const ingestSettings = await getSettings(env).catch(() => null);
+      if (!ingestOpen(ingestSettings) && !sourceAllowed(fwd)) {
         await tg(env, 'sendMessage', {
           chat_id: chatId,
           text: '⛔ الإضافة من مصادر تانية مقفولة دلوقتي من لوحة التحكم (ingest_open=0).',
