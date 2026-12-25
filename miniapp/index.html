@@ -115,6 +115,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .dl.link { background: #fff; color: var(--brand); border: 1.5px solid var(--brand); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .actions .dl { flex: 1 1 0; justify-content: center; min-width: 0; }
+.actions .fav-btn { flex: 1 1 100%; margin-top: 0; }
 .dl svg { width: 15px; height: 15px; flex: none; }
 .fav { background: none; border: 0; cursor: pointer; font-size: 20px; color: var(--gold); padding: 2px 6px; }
 
@@ -214,7 +215,7 @@ const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(locati
 
 const state = {
   tab: 'search', q: '', ext: 'all', items: [], hasMore: false, counts: null,
-  stats: { files: 0, channels: 0 }, me: null, favs: {}, loading: false,
+  stats: { files: 0, channels: 0 }, me: null, favs: {}, favOnly: false, loading: false,
   admin: null, isAdminView: false,
 };
 const params = new URLSearchParams(location.search);
@@ -306,7 +307,7 @@ function cardHtml(f) {
         <span class="tag ext">${esc((f.ext || 'ملف').toUpperCase())}</span>
         <span class="tag size">${esc(f.size)}</span>
       </div>
-      <div class="actions">${btn}<button class="dl share" onclick="shareBook(${f.id})">${SHARE_ICON} مشاركة</button></div>
+      <div class="actions">${btn}<button class="dl share" onclick="shareBook(${f.id})">${SHARE_ICON} مشاركة</button><button class="dl fav-btn${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★ في المفضلة' : '☆ إضافة للمفضلة'}</button></div>
     </div>
     <div class="letter" style="background:${colorFor(f.title)}">${esc(letterFor(f.title))}</div>
   </div>`;
@@ -357,14 +358,24 @@ function saveHistory(id) {
 window.toggleFav = async function(id) {
   const on = !state.favs[id];
   state.favs[id] = on;
+  if (!on && (state.favOnly || state.tab === 'favs')) state.items = state.items.filter(f => f.id !== id);
   render();
   await api('/api/fav', { method: 'POST', data: { file_id: id, on } });
-  toast(on ? 'أضيف إلى المفضلة' : 'أزيل من المفضلة');
+  toast(on ? 'أضيف إلى المفضلة ⭐' : 'أزيل من المفضلة');
 };
 
-window.setExt = function(ext) { state.ext = ext; doSearch(); };
+// Favourites filter chip: shows the saved books in place of the results list.
+window.setFavFilter = function() {
+  const inp = document.getElementById('q'); if (inp) inp.value = '';
+  if (state.favOnly) { state.favOnly = false; state.ext = 'all'; state.q = ''; return loadLatest(); }
+  state.favOnly = true; state.ext = 'all'; state.q = '';
+  loadFavs();
+};
+
+window.setExt = function(ext) { state.favOnly = false; state.ext = ext; doSearch(); };
 window.setTab = function(tab) {
   state.tab = tab;
+  state.favOnly = (tab === 'favs');
   if (tab === 'favs') loadFavs();
   else if (tab === 'dl') renderHistory();
   else render();
@@ -395,6 +406,7 @@ async function loadMore() {
 
 async function doSearch() {
   const q = state.q;
+  state.favOnly = false;
   state.loading = true;
   if (document.getElementById('results')) updateSearchResults(); else render();
   const r = await api(`/api/search?q=${encodeURIComponent(q)}&ext=${state.ext}`);
@@ -449,7 +461,7 @@ function chipsHtml() {
   return `<div class="chips">` + Object.keys(EXT_LABELS).filter(k => k !== 'audio' || state.ext === 'audio' || (counts && counts.audio > 0)).map(k => {
     const n = counts && !counts.capped && counts[k] !== undefined ? ` ${counts[k]}` : '';
     return `<button class="chip ${state.ext === k ? 'on' : ''}" onclick="setExt('${k}')">${EXT_LABELS[k]}${n}</button>`;
-  }).join('') + `</div>`;
+  }).join('') + `<button class="chip fav-chip ${state.favOnly ? 'on' : ''}" onclick="setFavFilter()">⭐ المفضلة</button></div>`;
 }
 
 function extLinksHtml(q) {
@@ -492,7 +504,7 @@ function extCardsHtml() {
 function resultsHtml() {
   if (state.loading) return `<div class="spin">جارٍ البحث...</div>`;
   if (!state.items.length) {
-    if (state.tab === 'favs') {
+    if (state.tab === 'favs' || state.favOnly) {
       return `<div class="empty"><span class="big">⭐</span>لا توجد كتب محفوظة بعد.<br>اضغط ☆ على أي كتاب لحفظه هنا</div>`;
     }
     if (!state.q) {
@@ -530,7 +542,7 @@ function countText() {
 }
 
 function subText() {
-  return state.tab === 'favs' ? 'كتبك المحفوظة'
+  return (state.tab === 'favs' || state.favOnly) ? 'كتبك المحفوظة'
     : (state.q && state.counts ? countText() : `أكثر من ${state.stats.files.toLocaleString('ar-EG')} ملف جاهز للتحميل`);
 }
 
@@ -552,8 +564,8 @@ function render() {
   if (state.tab === 'settings') return renderSettings();
   if (state.tab === 'dl') return renderHistory();
 
-  const title = state.tab === 'favs' ? 'المفضلة' : (state.q ? 'نتائج البحث' : 'ماذا تريد أن تقرأ اليوم؟');
-  const sub = state.tab === 'favs' ? 'كتبك المحفوظة'
+  const title = (state.tab === 'favs' || state.favOnly) ? 'المفضلة' : (state.q ? 'نتائج البحث' : 'ماذا تريد أن تقرأ اليوم؟');
+  const sub = (state.tab === 'favs' || state.favOnly) ? 'كتبك المحفوظة'
     : (state.q && state.counts ? countText() : `أكثر من ${state.stats.files.toLocaleString('ar-EG')} ملف جاهز للتحميل`);
 
   let body = '';
@@ -570,7 +582,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261127e</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261225a</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -581,7 +593,7 @@ function renderSettings() {
     <div class="panel"><h2>حول المكتبة</h2>
       <div class="hint">المكتبة الإسلامية الشاملة — ابحث باسم الكتاب أو المؤلف ويصلك الملف فورًا.
       يمكنك أيضًا إعادة توجيه أي ملف إلى البوت ليُضاف إلى المكتبة.</div>
-      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261127e</div>
+      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261225a</div>
     </div>
     <div class="panel"><h2>اختصارات</h2>
       <div class="ch-row"><span>📢 القناة الرئيسية</span><button class="btn" onclick="openChannel()">فتح</button></div>
@@ -867,6 +879,7 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
   }
   render();
   loadLatest();
+  api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
 })();
 </script>
 </body>
