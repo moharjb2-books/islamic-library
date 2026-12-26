@@ -93,6 +93,7 @@
   }
 }
 body { overflow-x: hidden; max-width: 100vw; }
+html, body { max-width: 100%; overflow-x: hidden; }
 body {
   font-family: 'Thmanyah Sans', system-ui, sans-serif;
   background: var(--cream);
@@ -115,6 +116,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .hero .sub { font-size: 13.5px; opacity: .85; margin-top: 6px; }
 
 .searchbar {
+  box-sizing: border-box; max-width: calc(100% - 32px);
   display: flex; gap: 8px; align-items: center;
   background: var(--card);
   border-radius: 18px;
@@ -135,7 +137,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 }
 
 /* ---------- chips ---------- */
-.chips { display: flex; gap: 8px; padding: 14px 16px 4px; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
+.chips { box-sizing: border-box; max-width: 100%; display: flex; gap: 8px; padding: 14px 16px 4px; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
 .chips .chip { flex: 0 0 auto; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
@@ -204,7 +206,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .more-btn:disabled { opacity: .6; }
 
 /* ---------- bottom nav ---------- */
-.nav {
+.nav { box-sizing: border-box; max-width: 100%;
   position: fixed; bottom: 0; right: 0; left: 0; z-index: 20;
   background: var(--card); border-top: 1px solid var(--line);
   display: flex; justify-content: space-around; padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
@@ -301,7 +303,12 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 <script>
 const API = 'https://islamic-library-bot.moharjb2.workers.dev'; // replaced at deploy or left for same-origin
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-if (tg) { tg.ready(); tg.expand(); tg.setHeaderColor(cssVar('--brand')); tg.setBackgroundColor(cssVar('--cream')); }
+if (tg) {
+  try { tg.ready(); } catch (e) {}
+  try { tg.expand(); } catch (e) {}
+  try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
+  try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
+}
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 
 const state = {
@@ -387,22 +394,20 @@ const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
-    ? `<button class="dl" onclick="download(${f.id}, true)">⬇ تحميل</button>`
-    : `<button class="dl link" onclick="download(${f.id}, false)">🔗 فتح في القناة</button>`;
+    ? `<button class="dl" onclick="download(${f.id}, true)">تحميل</button>`
+    : `<button class="dl link" onclick="download(${f.id}, false)">فتح في القناة</button>`;
+  const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <button class="fav" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}</button>
     <div class="info">
       <h3>${esc(f.title)}</h3>
       ${f.channel ? `<div class="fname">@${esc(f.channel)}</div>` : ''}
-      ${(f.size || f.is_audio) ? `<div class="fsize">${esc(f.size)}${f.is_audio ? ' <span class="audiolabel">🎧 صوتي</span>' : ''}</div>` : ''}
-      ${f.author ? `<div class="author">${esc(f.author)}</div>` : ''}
       <div class="tags">
-        <span class="tag ext">${esc((f.ext || 'ملف').toUpperCase())}</span>
-        <span class="tag size">${esc(f.size)}</span>
+        <span class="tag ext">${esc(kind)}</span>
+        ${f.size ? `<span class="tag size">${esc(f.size)}</span>` : ''}
       </div>
-      <div class="actions">${btn}<button class="dl share" onclick="shareBook(${f.id})">${SHARE_ICON} مشاركة</button><button class="dl fav-btn${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? 'في المفضلة' : 'للمفضلة'}</button></div>
+      <div class="actions">${btn}</div>
     </div>
-    <div class="letter" style="background:${colorFor(f.title)}">${esc(letterFor(f.title))}</div>
   </div>`;
 }
 
@@ -881,7 +886,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226m</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226n</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
