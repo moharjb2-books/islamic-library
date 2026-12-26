@@ -92,8 +92,9 @@
     --l1: #C8232F; --l2: #A8710A; --l3: #4F7A5E; --l4: #A38B82; --l5: #7A6490; --l6: #3F7C8C;
   }
 }
-body { overflow-x: hidden; max-width: 100vw; }
-html, body { max-width: 100%; overflow-x: hidden; }
+html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; }
+html { background: var(--cream); }
+body { background: var(--cream); }
 body {
   font-family: 'Thmanyah Sans', system-ui, sans-serif;
   background: var(--cream);
@@ -187,6 +188,8 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .actions .dl { flex: 1 1 0; justify-content: center; min-width: 0; margin-top: 8px; padding: 8px 4px; font-size: 11.5px; gap: 4px; border-radius: 9px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
 .actions .dl svg { width: 12px; height: 12px; flex: none; }
+.actions .dl.act { background: var(--card); color: var(--brand-ink); border: 1.5px solid var(--line); font-weight: 700; }
+.actions .dl.act.on { background: var(--tag-bg); border-color: var(--accent); color: var(--tag-ink); }
 @media (max-width: 380px) { .actions .dl { font-size: 10.5px; padding: 8px 2px; gap: 3px; } .actions .dl svg { width: 11px; height: 11px; } }
 .dl svg { width: 15px; height: 15px; flex: none; }
 .fav { background: none; border: 0; cursor: pointer; font-size: 20px; color: var(--gold); padding: 2px 6px; }
@@ -400,7 +403,6 @@ function cardHtml(f) {
     : `<button class="dl link" onclick="download(${f.id}, false)">فتح في القناة</button>`;
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
-    <button class="fav" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}</button>
     <div class="info">
       <h3>${esc(f.title)}</h3>
       ${f.channel ? `<div class="fname" dir="ltr">@${esc(f.channel)}</div>` : ''}
@@ -408,7 +410,7 @@ function cardHtml(f) {
         <span class="tag ext">${esc(kind)}</span>
         ${f.size ? `<span class="tag size" dir="ltr">${esc(f.size)}</span>` : ''}
       </div>
-      <div class="actions">${btn}</div>
+      <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
   </div>`;
 }
@@ -886,7 +888,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226s</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226t</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
