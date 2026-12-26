@@ -3879,24 +3879,29 @@ function generatedCover(b) {
   const title = String((b && b.title) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
   const author = String((b && b.author) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const words = title.split(' ');
+  const words = title.split(' ').filter(Boolean);
   const lines = [];
   let line = '';
   for (const w of words) {
-    if ((line + ' ' + w).trim().length > 16 && line) { lines.push(line.trim()); line = w; } else line += ' ' + w;
+    if ((line + ' ' + w).trim().length > 15 && line) { lines.push(line.trim()); line = w; } else line += ' ' + w;
   }
   if (line.trim()) lines.push(line.trim());
   const shown = lines.slice(0, 4);
-  const tspans = shown.map((l, i) => `<tspan x="300" dy="${i === 0 ? 0 : 46}">${esc(l)}</tspan>`).join('');
-  const y0 = 300 - (shown.length - 1) * 23;
+  const lh = 52;
+  const blockH = (shown.length - 1) * lh;
+  const y0 = 300 - blockH / 2;
+  const texts = shown.map((l, i) =>
+    `<text x="300" y="${y0 + i * lh}" text-anchor="middle" fill="#fdf8ec" font-size="40" font-weight="bold" font-family="sans-serif" direction="rtl">${esc(l)}</text>`
+  ).join('');
+  const authorY = y0 + blockH + 66;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">`
     + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">`
     + `<stop offset="0" stop-color="#0f3d3a"/><stop offset="1" stop-color="#1f6f63"/></linearGradient></defs>`
     + `<rect width="600" height="600" fill="url(#g)"/>`
     + `<rect x="24" y="24" width="552" height="552" fill="none" stroke="#d9c9a3" stroke-opacity="0.55" stroke-width="3" rx="18"/>`
-    + `<text x="300" y="${y0 - 70}" text-anchor="middle" fill="#d9c9a3" font-size="26" font-family="serif">🎧</text>`
-    + `<text text-anchor="middle" fill="#fdf8ec" font-size="38" font-weight="700" font-family="serif" direction="rtl">${tspans}</text>`
-    + (author ? `<text x="300" y="${y0 + shown.length * 46 + 26}" text-anchor="middle" fill="#d9c9a3" font-size="24" font-family="serif" direction="rtl">${esc(author)}</text>` : '')
+    + `<line x1="240" y1="${y0 - 56}" x2="360" y2="${y0 - 56}" stroke="#d9c9a3" stroke-width="3" stroke-opacity="0.8"/>`
+    + texts
+    + (author ? `<text x="300" y="${authorY}" text-anchor="middle" fill="#d9c9a3" font-size="26" font-family="sans-serif" direction="rtl">${esc(author)}</text>` : '')
     + `</svg>`;
   return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
 }
