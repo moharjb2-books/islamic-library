@@ -203,8 +203,8 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .spin { text-align: center; padding: 30px; color: var(--muted); font-size: 13.5px; }
 /* ---------- audiobooks ---------- */
 .asearch-wrap { position: relative; margin: 10px 14px 4px; }
-.asearch { width: 100%; box-sizing: border-box; padding: 11px 38px 11px 14px; border-radius: 14px; border: 1px solid var(--line, #e5e0d5); background: #fff; font-size: 15px; font-family: inherit; color: inherit; }
-.asearch-x { position: absolute; inset-inline-end: 10px; top: 50%; transform: translateY(-50%); border: 0; background: none; font-size: 15px; color: #9a8f7a; cursor: pointer; padding: 4px; }
+.asearch { width: 100%; box-sizing: border-box; padding: 11px 62px 11px 14px; border-radius: 14px; border: 1px solid var(--line, #e5e0d5); background: #fff; font-size: 15px; font-family: inherit; color: inherit; }
+.asearch-go { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); border: 0; background: var(--brand); color: #fff; border-radius: 10px; padding: 6px 12px; font-size: 13px; font-family: inherit; cursor: pointer; }
 .acover { position: relative; width: 64px; height: 86px; border-radius: 10px; overflow: hidden;
   flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
   color: #fff; font-family: 'Thmanyah Serif', serif; font-size: 27px;
@@ -661,12 +661,13 @@ async function loadAudio(off) {
 }
 
 // Search inside the audiobooks section only: titles and reciters, answered
-// from the bundled index, never from D1.
-let audioQTimer = null;
-window.setAudioQ = function(v) {
-  state.audio.q = String(v || '').trim();
-  if (audioQTimer) clearTimeout(audioQTimer);
-  audioQTimer = setTimeout(() => { audioQTimer = null; loadAudio(0); }, 320);
+// from the bundled index, never from D1. Typing only records the text, exactly
+// like the books search: nothing re-renders until Enter or the search button,
+// because re-rendering replaces the focused input and Android drops the
+// keyboard with it.
+window.runAudioSearch = function() {
+  state.audio.q = String(state.audio.q || '').trim();
+  loadAudio(0);
 };
 window.clearAudioQ = function() {
   state.audio.q = '';
@@ -723,8 +724,10 @@ function renderAudioList() {
       : `<div class="empty"><span class="big">🎧</span>قسم الكتب الصوتية بيتجهّز دلوقتي.<br>جرّب تاني بعد شوية.</div>`);
   const sub = a.total ? `${a.total.toLocaleString('ar-EG')} كتاب صوتي — ملفات كاملة عند الطلب` : 'من قناة الكتب الصوتية';
   const box = `<div class="asearch-wrap">
-    <input class="asearch" type="search" inputmode="search" placeholder="ابحث في الصوتيات أو باسم القارئ" value="${esc(a.q || '')}" oninput="setAudioQ(this.value)">
-    ${a.q ? '<button class="asearch-x" onclick="clearAudioQ()">✕</button>' : ''}
+    <input class="asearch" type="search" inputmode="search" placeholder="ابحث في الصوتيات أو باسم القارئ" value="${esc(a.q || '')}" enterkeyhint="search"
+      oninput="state.audio.q=this.value"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();runAudioSearch();}">
+    <button class="asearch-go" onclick="runAudioSearch()">بحث</button>
   </div>`;
   document.getElementById('app').innerHTML = headerHtml('الكتب الصوتية', sub) + box + body + navHtml();
 }
@@ -786,7 +789,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226f</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226g</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -797,7 +800,7 @@ function renderSettings() {
     <div class="panel"><h2>حول المكتبة</h2>
       <div class="hint">المكتبة الإسلامية الشاملة — ابحث باسم الكتاب أو المؤلف ويصلك الملف فورًا.
       يمكنك أيضًا إعادة توجيه أي ملف إلى البوت ليُضاف إلى المكتبة.</div>
-      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261226f</div>
+      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261226g</div>
     </div>
     <div class="panel"><h2>اختصارات</h2>
       <div class="ch-row"><span>📢 القناة الرئيسية</span><button class="btn" onclick="openChannel()">فتح</button></div>
