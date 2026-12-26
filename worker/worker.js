@@ -3199,16 +3199,16 @@ async function handleApi(env, request, path, ctx2) {
         ownerBooks = ownerBooks.filter(hit);
         const all = sortAudioBooks(ownerBooks.concat(list));
         const page = all.slice(off, off + limit + 1);
-        return json({ books: page.slice(0, limit), hasMore: page.length > limit, total: null });
+        return json({ books: page.slice(0, limit).map(b => Object.assign({}, b, { cover: audioCoverUrl(b) })), hasMore: page.length > limit, total: null });
       }
       const all = sortAudioBooks(ownerBooks.concat(list));
       const page = all.slice(off, off + limit + 1);
-      return json({ books: page.slice(0, limit), hasMore: page.length > limit, total: (kvIdx.total || list.length) + ownerBooks.length });
+      return json({ books: page.slice(0, limit).map(b => Object.assign({}, b, { cover: audioCoverUrl(b) })), hasMore: page.length > limit, total: (kvIdx.total || list.length) + ownerBooks.length });
     }
     try {
       const { books, hasMore } = await audioBookList(env, q, off, limit);
       const sorted = sortAudioBooks(books);
-      return json({ books: sorted, hasMore, total: q ? null : await audioCount(env) });
+      return json({ books: sorted.map(b => Object.assign({}, b, { cover: b.cover || audioCoverUrl(b) })), hasMore, total: q ? null : await audioCount(env) });
     } catch (e) { snapNote(); return json({ books: [], hasMore: false, total: 0, error: 'db' }); }
   }
 
@@ -3751,6 +3751,7 @@ function publicFile(f) {
 import BUNDLED_AUDIO_MAP from './audio_map.js';
 import RECENT_FILES, { NEW_BASE } from './books_new.js';
 import COVERS_EXTRA from './covers_extra.js';
+import COVERS_AUTO from './covers_auto.js';
 import MUTOON_ORDER from './mutoon_order.js';
 const AUDIO_CH = 'SoundBooks1';
 // The private channel every library PDF is copied into (Ali's account owns it,
@@ -3760,8 +3761,10 @@ let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
 function audioCoverUrl(b) {
   if (!b) return '';
-  const inKv = b.cover_chunk !== undefined && b.cover_chunk !== null;
-  return (b.cover_file_id || b.cover_url || inKv) ? '/cover/' + b.id : '';
+  // Always point at the cover route: the index rows do not carry the cover
+  // fields, and the route resolves the picture itself (KV chunk, bundled
+  // extra, file_id, or a generated one). A 404 would leave the letter box.
+  return '/cover/' + b.id;
 }
 
 // ---------- the audio catalog as read from KV ----------
@@ -3868,6 +3871,34 @@ function sortAudioBooks(list) {
   return list.map((b, i) => ({ b, r: mutoonRank(b), i }))
     .sort((x, y) => (x.r || 1e6) - (y.r || 1e6) || x.i - y.i)
     .map(x => x.b);
+}
+
+// A cover drawn on the fly for a book with no artwork anywhere: the title and
+// the reciter on the app's own colours. No storage, no upload, no quota.
+function generatedCover(b) {
+  const title = String((b && b.title) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const author = String((b && b.author) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const words = title.split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    if ((line + ' ' + w).trim().length > 16 && line) { lines.push(line.trim()); line = w; } else line += ' ' + w;
+  }
+  if (line.trim()) lines.push(line.trim());
+  const shown = lines.slice(0, 4);
+  const tspans = shown.map((l, i) => `<tspan x="300" dy="${i === 0 ? 0 : 46}">${esc(l)}</tspan>`).join('');
+  const y0 = 300 - (shown.length - 1) * 23;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">`
+    + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">`
+    + `<stop offset="0" stop-color="#0f3d3a"/><stop offset="1" stop-color="#1f6f63"/></linearGradient></defs>`
+    + `<rect width="600" height="600" fill="url(#g)"/>`
+    + `<rect x="24" y="24" width="552" height="552" fill="none" stroke="#d9c9a3" stroke-opacity="0.55" stroke-width="3" rx="18"/>`
+    + `<text x="300" y="${y0 - 70}" text-anchor="middle" fill="#d9c9a3" font-size="26" font-family="serif">🎧</text>`
+    + `<text text-anchor="middle" fill="#fdf8ec" font-size="38" font-weight="700" font-family="serif" direction="rtl">${tspans}</text>`
+    + (author ? `<text x="300" y="${y0 + shown.length * 46 + 26}" text-anchor="middle" fill="#d9c9a3" font-size="24" font-family="serif" direction="rtl">${esc(author)}</text>` : '')
+    + `</svg>`;
+  return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
 }
 
 function publicAudioBook(b) {
@@ -4405,9 +4436,18 @@ async function handleFetch(request, env, ctx) {
       if (!b && !(await kvAudioIndex(env))) {
         try { b = await env.DB.prepare('SELECT id, cover_file_id, cover_url FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; }
       }
+      if (!b) {
+        // Books added from the bot live in D1 only.
+        try { b = await env.DB.prepare('SELECT id, title, author, cover_file_id, cover_url FROM audio_books WHERE id = ? AND ch = \'owner\'').bind(bid).first(); } catch (e) { b = null; }
+      }
       if (!b) return new Response('', { status: 404 });
       // The picture itself travels in the KV catalog: the channel scan read it
       // from the source post, so no Bot API file_id and no D1 row is needed.
+      const autoCover = COVERS_AUTO[String(bid)];
+      if (autoCover) {
+        const bin = Uint8Array.from(atob(autoCover), ch => ch.charCodeAt(0));
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+      }
       const bundledCover = COVERS_EXTRA[String(bid)];
       if (bundledCover) {
         const bin = Uint8Array.from(atob(bundledCover), ch => ch.charCodeAt(0));
@@ -4437,7 +4477,7 @@ async function handleFetch(request, env, ctx) {
         }
       }
       if (b.cover_url) return Response.redirect(b.cover_url, 302);
-      if (!b.cover_file_id) return new Response('', { status: 404 });
+      if (!b.cover_file_id) return generatedCover(b);
       const ck = new Request('https://covercache.internal/' + encodeURIComponent(b.cover_file_id));
       try { const hit = await caches.default.match(ck); if (hit) return hit; } catch (e) {}
       const gf = await tg(env, 'getFile', { file_id: b.cover_file_id });
