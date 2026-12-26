@@ -114,6 +114,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   padding: 9px 22px; border-radius: 11px; display: inline-flex; align-items: center; gap: 6px;
 }
 .dl.link { background: #fff; color: var(--brand); border: 1.5px solid var(--brand); }
+.dl.pending { background: #f1efe9; color: #8a8378; border: 1.5px solid #e2ded4; cursor: default; font-weight: 600; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .actions { gap: 6px; flex-wrap: nowrap; }
 .actions .dl { flex: 1 1 0; justify-content: center; min-width: 0; margin-top: 8px; padding: 8px 4px; font-size: 11.5px; gap: 4px; border-radius: 9px;
@@ -711,7 +712,8 @@ function audioFileRow(f) {
       <h3>${esc(main)}</h3>
       ${sub ? `<div class="ab-desc">${esc(sub)}</div>` : ''}
       <div class="fname">${esc(meta)}</div>
-      <button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>
+      ${f.link ? `<button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>`
+        : `<span class="dl pending">⏳ قيد التجهيز</span>`}
     </div>
     <div class="letter num" style="background:${colorFor(f.title || main)}">${esc(String(f.ord + 1))}</div>
   </div>`;
