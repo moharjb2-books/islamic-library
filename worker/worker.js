@@ -2145,6 +2145,13 @@ async function handleUpdate(env, update, ctx2) {
       }
     }
 
+    // Owner sends or forwards an audiobook: store it and add it to the catalog.
+    if (msg.chat.type === 'private' && isOwner(env, from.id) &&
+        (msg.audio || (msg.document && isAudioExt(extOf(msg.document.file_name || ''))))) {
+      await ingestOwnerAudio(env, settings, chatId, msg);
+      return;
+    }
+
     // Document forwarded/sent to the bot in private: cache file_id
     const doc = msg.document || msg.audio || msg.video;
     if (doc && msg.chat.type === 'private') {
@@ -2204,13 +2211,24 @@ async function handleUpdate(env, update, ctx2) {
       }
       const title = doc.file_name || msg.caption || 'ملف';
       const ext0 = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
+      // The owner's own book also goes into the books storage channel: the bot
+      // then serves it from our copy, so the library keeps working even if the
+      // original post is deleted or the source channel disappears.
+      let bookStoreMsg = 0;
+      if (isOwner(env, from.id) && isBookExt(ext0)) {
+        try {
+          const cr = await tg(env, 'copyMessage', { chat_id: BOOKS_STORE_CHAT, from_chat_id: msg.chat.id, message_id: msg.message_id });
+          if (cr && cr.ok) bookStoreMsg = Number(cr.result.message_id) || 0;
+        } catch (e) { bookStoreMsg = 0; }
+      }
       const row = {
         title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
         ext: ext0, size_bytes: doc.file_size || 0,
         channel: fwd, message_id: msg.forward_from_message_id || 0,
-        link: fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : '',
-        file_id: doc.file_id, delivery: 'file_id',
+        link: bookStoreMsg ? '' : (fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : ''),
+        file_id: doc.file_id, delivery: bookStoreMsg ? 'copy' : 'file_id',
       };
+      if (bookStoreMsg) { row.channel = String(BOOKS_STORE_CHAT); row.message_id = bookStoreMsg; }
       let stored = true;
       let queued = false;
       try {
@@ -2356,7 +2374,13 @@ async function handleUpdate(env, update, ctx2) {
         await tg(env, 'sendMessage', {
           chat_id: chatId,
           text: '🛠 لوحة التحكم:',
-          reply_markup: { inline_keyboard: [[{ text: '🛠 فتح لوحة التحكم', web_app: { url: miniUrl(env, 'admin=1') }, style: 'primary', icon_custom_emoji_id: ICON.info }]] },
+          reply_markup: { inline_keyboard: [
+            [{ text: '🛠 فتح لوحة التحكم', web_app: { url: miniUrl(env, 'admin=1') }, style: 'primary', icon_custom_emoji_id: ICON.info }],
+            ...(isOwner(env, from.id) ? [[
+              { text: '🎧 إضافة كتاب صوتي', callback_data: 'add_audio' },
+              { text: '📚 إضافة كتب PDF', callback_data: 'add_pdf' },
+            ]] : []),
+          ] },
         });
       } else {
         await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمشرف فقط.' });
@@ -2458,6 +2482,21 @@ async function handleUpdate(env, update, ctx2) {
         return sendForced(env, chatId, missingCb);
       }
     }
+    if (data === 'add_audio' || data === 'add_pdf') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      if (!isOwner(env, cb.from.id)) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمالك فقط.' });
+        return;
+      }
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: data === 'add_audio'
+          ? '🎧 إضافة كتاب صوتي:\n\nابعت أو حوّل الملف الصوتي هنا. هحفظه في قناة الصوتيات، وآخد الوصف من الكابشن بتاع المصدر زي ما هو، وأحط غلافه من الصورة المصاحبة أو صورة الملف نفسه.\n\nأحسن حاجة: حوّل البوست الأصلي كامل (الصوت + الكابشن) عشان الوصف والغلاف ييجوا معاه.'
+          : '📚 إضافة كتب PDF:\n\nابعت الملف (PDF / EPUB / Word) هنا. هينزل في قناة الكتب ويتضاف للكتالوج بعنوانه ووصفه من اسم الملف والكابشن.',
+      });
+      return;
+    }
+
     if (data === 'help') {
       await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
       await tg(env, 'sendMessage', {
@@ -3659,6 +3698,9 @@ import BUNDLED_AUDIO_MAP from './audio_map.js';
 import RECENT_FILES, { NEW_BASE } from './books_new.js';
 import COVERS_EXTRA from './covers_extra.js';
 const AUDIO_CH = 'SoundBooks1';
+// The private channel every library PDF is copied into (Ali's account owns it,
+// the bot and all three accounts are admins).
+const BOOKS_STORE_CHAT = -1006015972238;
 let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
 function audioCoverUrl(b) {
@@ -3824,6 +3866,59 @@ async function audioCount(env) {
 // caps do not apply here: the file arrives at full size. If Telegram refuses
 // the copy (a file above the 2 GB per-file ceiling, or the bot losing its admin
 // seat in the channel), the user still gets a button that opens the source post.
+// ---------- owner: add an audiobook / a book from the bot ----------
+// The owner sends or forwards the audio in private. The file itself is copied
+// into the audiobooks storage channel (a server-side copy, so size does not
+// matter), and the catalog row keeps the source caption verbatim as its
+// description and the audio's own thumbnail as its cover.
+async function ingestOwnerAudio(env, settings, chatId, msg) {
+  const doc = msg.audio || msg.document;
+  const cap = String(msg.caption || '').trim();
+  const rawName = String(doc.title || doc.file_name || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').trim();
+  const firstLine = cap.split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
+  const title = (rawName || firstLine || 'كتاب صوتي').slice(0, 200);
+  const author = extractAuthor(title, cap) || '';
+  const storeName = await storeChannel(env).catch(() => STORE_CH);
+  const storeChat = /^-?\d+$/.test(String(storeName)) ? Number(storeName) : '@' + String(storeName).replace(/^@/, '');
+  let storeMsg = 0;
+  try {
+    const r = await tg(env, 'copyMessage', { chat_id: storeChat, from_chat_id: msg.chat.id, message_id: msg.message_id });
+    if (r && r.ok) storeMsg = Number(r.result.message_id) || 0;
+  } catch (e) { storeMsg = 0; }
+  if (!storeMsg) {
+    await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الملف مااتحفظش في قناة الصوتيات. اتأكد إن البوت مشرف في @' + String(storeName).replace(/^@/, '') + ' وجرّب تاني.' });
+    return;
+  }
+  const thumb = doc.thumb || (Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
+  const coverFileId = thumb && thumb.file_id ? String(thumb.file_id) : '';
+  const when = doc.date ? new Date(doc.date * 1000) : new Date();
+  const dateStr = when.toISOString().replace('T', ' ').slice(0, 19);
+  const chName = String(storeName).replace(/^@/, '');
+  let bookId = 0;
+  try {
+    const ins = await env.DB.prepare(
+      `INSERT INTO audio_books(ch, first_msg, cover_msg, cover_msg_store, cover_file_id, title, title_norm, author, header, date, files_count, total_size, total_dur)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind('owner', Number(msg.message_id) || 0, 0, storeMsg, coverFileId, title, norm(title), author,
+      cap || title, dateStr, 1, Number(doc.file_size) || 0, Number(doc.duration) || 0).run();
+    bookId = Number((ins && ins.meta && ins.meta.last_row_id) || 0);
+    if (bookId) {
+      await env.DB.prepare(
+        `INSERT INTO audio_files(book_id, ch, msg, ord, title, performer, descr, file_name, ext, size_bytes, dur, link, store_msg, file_id)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      ).bind(bookId, chName, storeMsg, 1, title, author, cap, String(doc.file_name || ''), 'mp3',
+        Number(doc.file_size) || 0, Number(doc.duration) || 0, '', storeMsg, String(doc.file_id || '')).run();
+    }
+  } catch (e) { bookId = 0; }
+  const where = '@' + chName;
+  await tg(env, 'sendMessage', {
+    chat_id: chatId,
+    text: bookId
+      ? `✅ تم إضافة الكتاب الصوتي «${title}»\n🎧 اتحفظ في ${where} ودخل الكتالوج.\n👤 ${author || 'بدون مؤلف'} · ${fmtSize(Number(doc.file_size) || 0)} · ${fmtDur(Number(doc.duration) || 0)}`
+      : `⚠️ الملف اتحفظ في ${where} بس الكتالوج مش قبل التسجيل دلوقتي. هيتضاف في الجولة القادمة.`,
+  });
+}
+
 async function storeChannel(env) {
   try {
     const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'audio_store_channel'").first();
