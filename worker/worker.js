@@ -3531,6 +3531,7 @@ function publicFile(f) {
 // Nothing is downloaded or stored: each row keeps the source channel and
 // message id, and the bot copies the message from the channel (where it is an
 // administrator), so the user gets the full file whatever its size.
+import BUNDLED_AUDIO_MAP from './audio_map.js';
 const AUDIO_CH = 'SoundBooks1';
 let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
@@ -3563,6 +3564,9 @@ async function kvAudioIndex(env) {
 // key instead of rewriting every chunk. Missing (a not-yet-updated catalog)
 // simply falls back to whatever the chunk itself carries.
 async function kvAudioMap(env) {
+  // Bundle first: the map is final once the copy is done, and a deploy is not
+  // quota-limited, so the links never depend on D1 or KV being writable.
+  if (BUNDLED_AUDIO_MAP && BUNDLED_AUDIO_MAP['1'] !== undefined) return BUNDLED_AUDIO_MAP;
   const m = await kvGet(env, 'audio:map');
   return (m && typeof m === 'object') ? m : null;
 }
