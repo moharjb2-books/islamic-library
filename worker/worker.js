@@ -3193,11 +3193,15 @@ async function handleApi(env, request, path, ctx2) {
     let row = null;
     const fresh = fid >= NEW_BASE ? recentById(fid) : null;
     if (fresh) {
-      // A file that only exists as a channel post: copy it into the chat.
+      // A file that only exists as a channel post. The bot can copy it only if
+      // it is a member of that channel; when it is not, the post link is what
+      // the user can still open.
+      const link = 'https://t.me/' + fresh.channel + '/' + fresh.msg;
       try {
         const r = await tg(env, 'copyMessage', { chat_id: user.id, from_chat_id: '@' + fresh.channel, message_id: fresh.msg });
-        return json({ ok: Boolean(r && r.ok), copied: Boolean(r && r.ok) });
-      } catch (e) { return json({ ok: false }); }
+        if (r && r.ok) return json({ ok: true, copied: true, link });
+        return json({ ok: false, copied: false, link, message: 'الملف في قناته الأصلية — افتحه من الرابط.' });
+      } catch (e) { return json({ ok: false, copied: false, link }); }
     }
     try { row = await getFileById(env, fid); } catch (e) { row = null; }
     if (!row) return json({ error: 'not_found' }, 404);
