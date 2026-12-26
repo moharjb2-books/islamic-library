@@ -4032,11 +4032,31 @@ async function audioBookOne(env, id) {
   return { book: b, files: rows.results || [] };
 }
 
+// The audiobooks counter is derived from the books that actually exist, never
+// from a stored number: the bundled/KV index length plus the owner's added
+// books. A book that was just added raises it on the next call, and a stored
+// counter that went stale (a failed catalog write) can no longer disagree with
+// the list the user is looking at.
+let audioOwnerCount = { n: 0, at: 0 };
 async function audioCount(env) {
+  let idxN = 0;
   try {
-    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'audio_books_count'").first();
-    return parseInt((row && row.value) || '0', 10) || 0;
-  } catch (e) { return 0; }
+    const idx = await kvAudioIndex(env);
+    if (idx && Array.isArray(idx.books)) idxN = idx.books.length;
+  } catch (e) { idxN = 0; }
+  if (!idxN) {
+    try { const r = await env.DB.prepare('SELECT COUNT(*) AS c FROM audio_books').first(); idxN = Number(r && r.c) || 0; } catch (e) { idxN = 0; }
+    return idxN;
+  }
+  if (Date.now() - audioOwnerCount.at > 30000) {
+    let n = 0;
+    try {
+      const r = await env.DB.prepare("SELECT COUNT(*) AS c FROM audio_books WHERE ch = 'owner'").first();
+      n = Number(r && r.c) || 0;
+    } catch (e) { n = audioOwnerCount.n; }
+    audioOwnerCount = { n, at: Date.now() };
+  }
+  return idxN + audioOwnerCount.n;
 }
 
 // Delivers one audiobook file. copyMessage is a server-side copy of a message
@@ -4407,13 +4427,19 @@ async function d1FilesCount(env) {
   if (d1FilesCache.c !== null && Date.now() - d1FilesCache.at < TTL) return d1FilesCache.c;
   // Read the maintained counter from settings (one row); fall back to COUNT(*)
   // only when it is missing.
+  // Derived, not stored: the snapshot's own total plus the books bundled in the
+  // worker (they are merged into search/latest at request time and are not in
+  // the snapshot). A new book therefore raises the counter immediately, even
+  // while D1 refuses writes.
   let c = 0;
-  const s = await env.DB.prepare("SELECT CAST(value AS INTEGER) c FROM settings WHERE key='files_count'").first();
-  if (s && s.c !== null && s.c !== undefined) {
-    c = s.c;
-  } else {
-    const r = await env.DB.prepare('SELECT COUNT(*) c FROM files').first();
-    c = (r && r.c) || 0;
+  try {
+    const meta = await snapMeta();
+    c = Number(meta && meta.files) || 0;
+  } catch (e) { c = 0; }
+  const bundled = Array.isArray(RECENT_FILES) ? RECENT_FILES.length : 0;
+  if (c) c += bundled;
+  if (!c) {
+    try { const r = await env.DB.prepare('SELECT COUNT(*) c FROM files').first(); c = (r && r.c) || 0; } catch (e) { c = 0; }
   }
   d1FilesCache = { at: Date.now(), c };
   return c;
