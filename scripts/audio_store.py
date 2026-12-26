@@ -18,6 +18,9 @@ The bot must be an admin in the storage channel: every uploaded post reaches it
 as a channel_post, so it keeps the file_id it needs to send the file to a user.
 """
 import argparse, asyncio, json, os, shutil, sys, time, urllib.request
+sys.path.insert(0, '/home/sandbox/quraa')
+from fast2 import upload_parts, send_uploaded
+from urllib.parse import quote
 
 API_BASE = 'https://islamic-library-bot.moharjb2.workers.dev'
 SRC = 'SoundBooks1'
@@ -26,6 +29,7 @@ SRC = 'SoundBooks1'
 def http(url, data=None, secret='', timeout=90):
     body = None if data is None else json.dumps(data).encode()
     req = urllib.request.Request(url, data=body, method='POST' if data is not None else 'GET')
+    req.add_header('user-agent', 'Mozilla/5.0 (compatible; IslamicLibraryStore/1.0)')
     req.add_header('authorization', 'Bearer ' + secret)
     if body is not None:
         req.add_header('content-type', 'application/json')
@@ -80,8 +84,15 @@ async def download_and_upload(client, src_ent, dst, item, tmpdir):
             ]
         else:
             attrs = [DocumentAttributeFilename(os.path.basename(item.get('file_name') or path))]
-        sent = await client.send_file(dst, path, caption=caption[:1024] or None,
-                                      attributes=attrs, force_document=False, supports_streaming=True)
+        # Parallel parts: one connection per file wastes most of the line, and
+        # the channel has 690 GB to take.
+        fid, parts, size2 = await upload_parts(client, path, workers=8)
+        mid = await send_uploaded(client, dst, fid, parts, path, caption[:1024] if caption else '',
+                                  (item.get('title') or '')[:64], int(item.get('dur') or 0),
+                                  (item.get('performer') or '')[:64])
+        class _Sent:
+            id = mid
+        sent = _Sent()
         return sent.id if sent else None
     finally:
         try:
@@ -115,7 +126,7 @@ async def run(args):
     await client.connect()
     if not await client.is_user_authorized():
         raise SystemExit('session is not authorized')
-    src_ent = await client.get_entity(args.src)
+    src_ent = await client.get_entity(args.src_entity or args.src)
 
     if args.set_store:
         print(http(args.api_base + '/ingest/audio/store-channel', {'username': args.store}, args.secret))
@@ -157,7 +168,7 @@ async def run(args):
         return
 
     if args.probe:
-        man = http(f'{args.api_base}/ingest/audio/manifest?channel={args.src}&limit=2000', secret=args.secret)
+        man = http(f'{args.api_base}/ingest/audio/manifest?channel={quote(args.src)}&limit=2000', secret=args.secret)
         items = man.get('items') or []
         if not items:
             print('nothing pending — nothing to probe')
@@ -184,7 +195,175 @@ async def run(args):
         if args.limit and done >= args.limit:
             print(f'limit reached: {done} messages uploaded')
             return
-        man = http(f'{args.api_base}/ingest/audio/manifest?channel={args.src}&limit={args.batch}', secret=args.secret)
+        man = http(f'{args.api_base}/ingest/audio/manifest?channel={quote(args.src)}&limit={args.batch}', secret=args.secret)
+        items = man.get('items') or []
+        covers = man.get('covers') or []
+        if args.covers_only:
+            # Covers are 200 MB in total and they are what makes the section look
+            # finished, so they can go through on their own before any audio.
+            items = []
+            if not covers:
+                print('every cover is already stored')
+                return
+        if args.limit:
+            room = max(0, args.limit - done)
+            items = items[:room]
+            covers = covers[:room]
+        if not items and not covers:
+            print(f'done: {man.get("done")}/{man.get("total")} files stored')
+            return
+
+        pairs = []
+        work = [('cover', c) for c in covers] + [('file', it) for it in items]
+        work.sort(key=lambda x: (x[1] if x[0] == 'cover' else x[1]['msg']))
+
+        async def one(kind, payload):
+            if kind == 'cover':
+                try:
+                    nid = await upload_cover(client, src_ent, dst, payload, args.tmpdir)
+                except Exception as e:
+                    print(f'  cover {payload} failed: {type(e).__name__} {str(e)[:100]}')
+                    return None
+                return (payload, nid)
+            for attempt in range(4):
+                try:
+                    nid = await download_and_upload(client, src_ent, dst, payload, args.tmpdir)
+                    return (payload['msg'], nid)
+                except Exception as e:
+                    wait = getattr(e, 'seconds', None) or 10 * (attempt + 1)
+                    print(f'  msg {payload["msg"]} failed ({type(e).__name__}), wait {wait}s')
+                    await asyncio.sleep(wait)
+            return None
+
+        # Several messages at once: one file at a time cannot use the line.
+        for i in range(0, len(work), args.parallel):
+            chunk = work[i:i + args.parallel]
+            for res in await asyncio.gather(*(one(k, pl) for k, pl in chunk)):
+                if not res:
+                    continue
+                src_id, new_id = res
+                if new_id:
+                    post_pairs(args.api_base, args.secret, args.src, [{'src': src_id, 'store': new_id}])
+                    done += 1
+            rate = done / max(1e-9, time.time() - started) * 60
+            print(f'{done} uploaded · {rate:.1f}/min · disk free {free_gb(args.tmpdir):.1f} GB')
+        if pairs:
+            post_pairs(args.api_base, args.secret, args.src, pairs)
+        print(f'book done: {bk["title"]} — {len(pairs)} of {len(bk["files"]) + (1 if bk.get("cover_msg") else 0)} messages stored')
+        return
+
+    if args.probe:
+        man = http(f'{args.api_base}/ingest/audio/manifest?channel={quote(args.src)}&limit=2000', secret=args.secret)
+        items = man.get('items') or []
+        if not items:
+            print('nothing pending — nothing to probe')
+            return
+        items.sort(key=lambda it: -(it.get('size_bytes') or 0))
+        big = items[0]
+        print(f'probe: msg {big["msg"]} ({(big.get("size_bytes") or 0)/1e9:.2f} GB) — download + upload')
+        t0 = time.time()
+        try:
+            new_id = await download_and_upload(client, src_ent, dst, big, args.tmpdir)
+        except Exception as e:
+            print('PROBE FAILED:', type(e).__name__, str(e)[:300])
+            return
+        if not new_id:
+            print('PROBE FAILED: nothing uploaded')
+            return
+        print(f'PROBE OK: {(big.get("size_bytes") or 0)/1e9:.2f} GB uploaded in {time.time()-t0:.1f}s as msg {new_id}')
+        post_pairs(args.api_base, args.secret, args.src, [{'src': big['msg'], 'store': new_id}])
+        return
+
+    done = 0
+    started = time.time()
+    while True:
+        if args.limit and done >= args.limit:
+            print(f'limit reached: {done} messages uploaded')
+            return
+        man = http(f'{args.api_base}/ingest/audio/manifest?channel={quote(args.src)}&limit={args.batch}', secret=args.secret)
+        items = man.get('items') or []
+        covers = man.get('covers') or []
+        if args.covers_only:
+            # Covers are 200 MB in total and they are what makes the section look
+            # finished, so they can go through on their own before any audio.
+            items = []
+            if not covers:
+                print('every cover is already stored')
+                return
+        if args.limit:
+            room = max(0, args.limit - done)
+            items = items[:room]
+            covers = covers[:room]
+        if not items and not covers:
+            print(f'done: {man.get("done")}/{man.get("total")} files stored')
+            return
+
+        pairs = []
+        work = [('cover', c) for c in covers] + [('file', it) for it in items]
+        work.sort(key=lambda x: (x[1] if x[0] == 'cover' else x[1]['msg']))
+        for kind, payload in work:
+            if kind == 'cover':
+                try:
+                    new_id = await upload_cover(client, src_ent, dst, payload, args.tmpdir)
+                except Exception as e:
+                    print(f'  cover {payload} failed: {type(e).__name__} {str(e)[:120]}')
+                    await asyncio.sleep(getattr(e, 'seconds', 10))
+                    continue
+                if new_id:
+                    post_pairs(args.api_base, args.secret, args.src, [{'src': payload, 'store': new_id}])
+                    done += 1
+            else:
+                new_id = None
+                for attempt in range(4):
+                    try:
+                        new_id = await download_and_upload(client, src_ent, dst, payload, args.tmpdir)
+                        break
+                    except Exception as e:
+                        wait = getattr(e, 'seconds', None) or 10 * (attempt + 1)
+                        print(f'  msg {payload["msg"]} failed ({type(e).__name__}: {str(e)[:100]}), wait {wait}s')
+                        await asyncio.sleep(wait)
+                        new_id = None
+                if not new_id:
+                    print(f'  msg {payload["msg"]} skipped')
+                    continue
+                post_pairs(args.api_base, args.secret, args.src, [{'src': payload['msg'], 'store': new_id}])
+                done += 1
+            rate = done / max(1e-9, time.time() - started) * 60
+            print(f'{done} uploaded · {rate:.1f}/min · disk free {free_gb(args.tmpdir):.1f} GB')
+        if pairs:
+            post_pairs(args.api_base, args.secret, args.src, pairs)
+        print(f'book done: {bk["title"]} — {len(pairs)} of {len(bk["files"]) + (1 if bk.get("cover_msg") else 0)} messages stored')
+        return
+
+    if args.probe:
+        man = http(f'{args.api_base}/ingest/audio/manifest?channel={quote(args.src)}&limit=2000', secret=args.secret)
+        items = man.get('items') or []
+        if not items:
+            print('nothing pending — nothing to probe')
+            return
+        items.sort(key=lambda it: -(it.get('size_bytes') or 0))
+        big = items[0]
+        print(f'probe: msg {big["msg"]} ({(big.get("size_bytes") or 0)/1e9:.2f} GB) — download + upload')
+        t0 = time.time()
+        try:
+            new_id = await download_and_upload(client, src_ent, dst, big, args.tmpdir)
+        except Exception as e:
+            print('PROBE FAILED:', type(e).__name__, str(e)[:300])
+            return
+        if not new_id:
+            print('PROBE FAILED: nothing uploaded')
+            return
+        print(f'PROBE OK: {(big.get("size_bytes") or 0)/1e9:.2f} GB uploaded in {time.time()-t0:.1f}s as msg {new_id}')
+        post_pairs(args.api_base, args.secret, args.src, [{'src': big['msg'], 'store': new_id}])
+        return
+
+    done = 0
+    started = time.time()
+    while True:
+        if args.limit and done >= args.limit:
+            print(f'limit reached: {done} messages uploaded')
+            return
+        man = http(f'{args.api_base}/ingest/audio/manifest?channel={quote(args.src)}&limit={args.batch}', secret=args.secret)
         items = man.get('items') or []
         covers = man.get('covers') or []
         if args.covers_only:
@@ -244,6 +423,8 @@ def main():
     ap.add_argument('--api-id', type=int, default=39009796)
     ap.add_argument('--api-hash-file', default='/home/sandbox/.vault/telegram-api-hash-my-telegram-org-263732/password')
     ap.add_argument('--src', default=SRC)
+    ap.add_argument('--parallel', type=int, default=4)
+    ap.add_argument('--src-entity', default='', help='username to resolve the source channel when --src is a title')
     ap.add_argument('--store', default='')
     ap.add_argument('--set-store', action='store_true', help='only register --store with the worker')
     ap.add_argument('--probe', action='store_true', help='download+upload the single largest file and report')

@@ -2999,6 +2999,7 @@ function dbDown() {
 async function handleApi(env, request, path, ctx2) {
   const url = new URL(request.url);
   const settings = await getSettings(env);
+  try { STORE_CH = String(settings.audio_store_channel || 'zad_audiobooks'); } catch (e) { STORE_CH = 'zad_audiobooks'; }
 
   if (path === '/api/stats') {
     // Count what the user can actually reach: the full snapshot catalog.
@@ -3096,6 +3097,18 @@ async function handleApi(env, request, path, ctx2) {
     const q = (url.searchParams.get('q') || '').slice(0, 80).trim();
     const off = Math.max(0, parseInt(url.searchParams.get('off') || '0', 10) || 0);
     const limit = Math.min(60, Math.max(1, parseInt(url.searchParams.get('limit') || '24', 10) || 24));
+    const kvIdx = await kvAudioIndex(env);
+    if (kvIdx) {
+      let list = kvIdx.books;
+      if (q) {
+        const tq = String(q).trim(), nq = norm(q);
+        list = list.filter(b => String(b.title || '').includes(tq)
+          || String(b.author || '').includes(tq)
+          || String(b.title || '').includes(nq));
+      }
+      const page = list.slice(off, off + limit + 1);
+      return json({ books: page.slice(0, limit).map(publicAudioBook), hasMore: page.length > limit, total: q ? null : kvIdx.total });
+    }
     try {
       const { books, hasMore } = await audioBookList(env, q, off, limit);
       return json({ books, hasMore, total: q ? null : await audioCount(env) });
@@ -3105,6 +3118,11 @@ async function handleApi(env, request, path, ctx2) {
   if (path === '/api/audio/book') {
     const bid = parseInt(url.searchParams.get('id') || '0', 10);
     if (!bid) return json({ error: 'bad id' }, 400);
+    const kb = await kvAudioBook(env, bid);
+    if (kb) return json({ book: publicAudioBook(kb), files: (kb.files || []).map(publicAudioFile) });
+    // With a KV index present the answer is authoritative: an id it does not
+    // hold is a bad id, not a reason to fall through to D1.
+    if (await kvAudioIndex(env)) return json({ error: 'not_found' }, 404);
     try {
       const r = await audioBookOne(env, bid);
       if (!r) return json({ error: 'not_found' }, 404);
@@ -3123,8 +3141,10 @@ async function handleApi(env, request, path, ctx2) {
     if (await bumpCounter('audiosend', user.id, 30)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
     }
-    let row = null;
-    try { row = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { row = null; }
+    let row = await kvAudioFile(env, aid);
+    if (!row && !(await kvAudioIndex(env))) {
+      try { row = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { row = null; }
+    }
     if (!row) return json({ error: 'not_found' }, 404);
     try {
       const r = await deliverAudio(env, settings, user.id, row);
@@ -3498,9 +3518,54 @@ function publicFile(f) {
 // message id, and the bot copies the message from the channel (where it is an
 // administrator), so the user gets the full file whatever its size.
 const AUDIO_CH = 'SoundBooks1';
+let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
 function audioCoverUrl(b) {
   return (b && (b.cover_file_id || b.cover_url)) ? '/cover/' + b.id : '';
+}
+
+// ---------- the audio catalog as read from KV ----------
+// D1 stays the writer's store (ingest, copy progress, mapping). Readers use KV:
+// the catalog is read far more often than it changes, and D1's daily row-read
+// limit is small enough that one busy day of readers, or a single reconciliation
+// batch, takes every book page down with {"error":"db"}. The KV documents are
+// built from the channel's own catalog export plus the storage channel scan:
+//   audio:index   every book, no file lists, sorted newest first
+//   audio:chunk:<k>  100 books each, with their file lists
+//   audio:filemap    file id -> [book id, chunk]
+async function kvGet(env, key) {
+  if (!env || !env.AUDIO_KV) return null;
+  try { return await env.AUDIO_KV.get(key, 'json'); } catch (e) { return null; }
+}
+
+async function kvAudioIndex(env) {
+  const idx = await kvGet(env, 'audio:index');
+  return (idx && Array.isArray(idx.books)) ? idx : null;
+}
+
+async function kvAudioMeta(env, id) {
+  const idx = await kvAudioIndex(env);
+  if (!idx) return null;
+  return idx.books.find(b => Number(b.id) === Number(id)) || null;
+}
+
+async function kvAudioBook(env, id) {
+  const meta = await kvAudioMeta(env, id);
+  if (!meta) return null;
+  const ch = await kvGet(env, 'audio:chunk:' + meta.chunk);
+  const bk = (ch && Array.isArray(ch.books)) ? ch.books.find(b => Number(b.id) === Number(id)) : null;
+  return bk || Object.assign({ files: [] }, meta);
+}
+
+async function kvAudioFile(env, fid) {
+  const fmap = await kvGet(env, 'audio:filemap');
+  const at = fmap && fmap[String(fid)];
+  if (!at) return null;
+  const ch = await kvGet(env, 'audio:chunk:' + at[1]);
+  const b = (ch && Array.isArray(ch.books)) ? ch.books.find(x => Number(x.id) === Number(at[0])) : null;
+  if (!b) return null;
+  const f = (b.files || []).find(x => Number(x.id) === Number(fid));
+  return f ? Object.assign({ book_id: b.id }, f) : null;
 }
 
 function fmtDur(sec) {
@@ -3557,7 +3622,10 @@ function publicAudioFile(f) {
     size: fmtSize(Number(f.size_bytes) || 0),
     duration: Number(f.dur) || 0,
     dur_text: fmtDur(Number(f.dur) || 0),
-    link: f.link || (f.ch && f.msg ? `https://t.me/${f.ch}/${f.msg}` : ''),
+    // Our own copy is what the user downloads, so the link points at the
+    // storage channel; a file that is not stored yet has no link at all.
+    link: f.store_msg && f.store_ch ? `https://t.me/${f.store_ch}/${f.store_msg}`
+      : (f.store_msg && STORE_CH ? `https://t.me/${STORE_CH}/${f.store_msg}` : ''),
     deliverable: Boolean(f.ch && f.msg),
   };
 }
@@ -3619,9 +3687,10 @@ async function deliverAudio(env, settings, chatId, file) {
   // 2) Not indexed yet: copy the message out of the storage channel, then out of
   //    the source channel. Both are server-side copies: nothing is downloaded.
   const store = await storeChannel(env);
+  // The owner's rule: serve from our own channel only. A file that is not
+  // stored yet is not downloadable — never fall back to the source channel.
   const tries = [];
   if (file.store_msg && store) tries.push([store, file.store_msg]);
-  if (file.ch && file.msg) tries.push([file.ch, file.msg]);
   for (const [ch, mid] of tries) {
     const r = await tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: '@' + ch, message_id: mid, protect_content: protect });
     if (r && r.ok) {
@@ -3971,8 +4040,10 @@ async function handleFetch(request, env, ctx) {
     if (path.startsWith('/cover/')) {
       const bid = parseInt(path.slice(7), 10);
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
-      let b = null;
-      try { b = await env.DB.prepare('SELECT id, cover_file_id, cover_url FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; }
+      let b = await kvAudioMeta(env, bid);
+      if (!b && !(await kvAudioIndex(env))) {
+        try { b = await env.DB.prepare('SELECT id, cover_file_id, cover_url FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; }
+      }
       if (!b) return new Response('', { status: 404 });
       if (b.cover_url) return Response.redirect(b.cover_url, 302);
       if (!b.cover_file_id) return new Response('', { status: 404 });
@@ -3982,9 +4053,12 @@ async function handleFetch(request, env, ctx) {
       if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return new Response('', { status: 404 });
       const up = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
       if (!up.ok) return new Response('', { status: 404 });
+      // Telegram serves photos as application/octet-stream; send an image type
+      // so the WebView never has to guess.
+      const upType = String(up.headers.get('content-type') || '');
       const res = new Response(up.body, {
         headers: {
-          'content-type': up.headers.get('content-type') || 'image/jpeg',
+          'content-type': upType.startsWith('image/') ? upType : 'image/jpeg',
           'cache-control': 'public, max-age=604800, immutable',
           'x-robots-tag': 'noindex',
         },
