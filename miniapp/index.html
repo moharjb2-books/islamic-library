@@ -523,7 +523,6 @@ function navHtml() {
   const adminBtn = state.me && state.me.is_admin
     ? `<button onclick="goAdmin()"><span class="ic">🛠</span>التحكم</button>` : '';
   return `<div class="nav">
-    <button class="${t === 'settings' ? 'on' : ''}" onclick="setTab('settings')"><span class="ic">⚙️</span>الإعدادات</button>
     <button class="${t === 'dl' ? 'on' : ''}" onclick="setTab('dl')"><span class="ic">⬇</span>تحميلاتي</button>
     <button class="${t === 'audio' ? 'on' : ''}" onclick="setTab('audio')"><span class="ic">🎧</span>الصوتيات</button>
     <button class="${t === 'favs' ? 'on' : ''}" onclick="setTab('favs')"><span class="ic">☆</span>المفضلة</button>
@@ -767,7 +766,6 @@ function renderAudioBook() {
 function render() {
   if (state.isAdminView) return;
   const app = document.getElementById('app');
-  if (state.tab === 'settings') return renderSettings();
   if (state.tab === 'dl') return renderHistory();
   if (state.tab === 'audio') return state.audioBook ? renderAudioBook() : renderAudioList();
 
@@ -789,26 +787,11 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226g</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226h</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
 
-function renderSettings() {
-  const app = document.getElementById('app');
-  app.innerHTML = headerHtml('الإعدادات', 'تجربتك في المكتبة') + `
-    <div class="panel"><h2>حول المكتبة</h2>
-      <div class="hint">المكتبة الإسلامية الشاملة — ابحث باسم الكتاب أو المؤلف ويصلك الملف فورًا.
-      يمكنك أيضًا إعادة توجيه أي ملف إلى البوت ليُضاف إلى المكتبة.</div>
-      <div class="hint" style="margin-top:8px;opacity:.6">الإصدار v20261226g</div>
-    </div>
-    <div class="panel"><h2>اختصارات</h2>
-      <div class="ch-row"><span>📢 القناة الرئيسية</span><button class="btn" onclick="openChannel()">فتح</button></div>
-      <div class="ch-row"><span>🤖 فتح المحادثة مع البوت</span><button class="btn" onclick="openBot()">فتح</button></div>
-    </div>` + navHtml();
-}
-window.openChannel = function() { const u = 'https://t.me/cr_wrr'; tg ? tg.openTelegramLink(u) : window.open(u, '_blank'); };
-window.openBot = function() { const u = 'https://t.me/ISLAMIC_BOOKS_LIBRbot'; tg ? tg.openTelegramLink(u) : window.open(u, '_blank'); };
 window.doSearch = doSearch;
 
 /* ================= admin ================= */
