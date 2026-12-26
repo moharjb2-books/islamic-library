@@ -3647,6 +3647,9 @@ async function kvAudioBook(env, id) {
   const ch = await kvGet(env, 'audio:chunk:' + meta.chunk);
   const bk = (ch && Array.isArray(ch.books)) ? ch.books.find(b => Number(b.id) === Number(id)) : null;
   if (!bk) return Object.assign({ files: [] }, meta);
+  // The cover pointer lives in the index, the file list in the chunk: a book
+  // page needs both, or it shows a letter where the list shows a picture.
+  if (meta.cover_chunk !== undefined && bk.cover_chunk === undefined) bk.cover_chunk = meta.cover_chunk;
   const map = await kvAudioMap(env);
   if (map) for (const f of (bk.files || [])) { const st = map[String(f.id)]; if (st) f.store_msg = st; }
   return bk;
