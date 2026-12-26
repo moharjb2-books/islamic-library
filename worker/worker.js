@@ -2391,6 +2391,27 @@ async function handleUpdate(env, update, ctx2) {
     if (text && !text.startsWith('/')) {
       // Plain search in chat
       if (text.length > 200) text = text.slice(0, 200);
+      const wait = AUDIO_WAIT.get(chatId);
+      if (wait && Date.now() - wait.at < 300000) {
+        AUDIO_WAIT.delete(chatId);
+        const rq = await audioSearchBooks(env, text, 0, 8).catch(() => ({ books: [], hasMore: false, total: 0 }));
+        if (!rq.books.length) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: `🎧 مفيش كتاب صوتي بالاسم «${text}».\nجرّب كلمة تانية أو اسم القارئ.` });
+          return;
+        }
+        const krows = rq.books.map(b => ([{
+          text: `🎧 ${String(b.title || '').replace(/\s+/g, ' ').slice(0, 58)}` + (b.files > 1 ? ` (${b.files} ملف)` : ''),
+          callback_data: 'abk:' + b.id,
+          style: 'primary',
+        }]));
+        krows.push([{ text: '🔍 بحث تاني', callback_data: 'abq' }]);
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: `🎧 نتائج الصوتيات لـ «${text}»${rq.total ? ` (${rq.total})` : ''}:`,
+          reply_markup: { inline_keyboard: krows },
+        });
+        return;
+      }
       text = stripLeadingBookWord(text);
       if (isBlockedQuery(settings, text)) {
         await tg(env, 'sendMessage', { chat_id: chatId, message_thread_id: msg.__threadId, text: BLOCKED_REPLY });
@@ -2535,12 +2556,23 @@ async function handleUpdate(env, update, ctx2) {
       await tg(env, 'sendMessage', { chat_id: chatId, text: '⭐ المفضلة:' + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
       return;
     }
+    // ---------- audiobooks: search inside the section ----------
+    if (data === 'abq') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      AUDIO_WAIT.set(chatId, { at: Date.now() });
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🔍 اكتب اسم الكتاب الصوتي أو اسم القارئ، وأنا أدوّر لك في الصوتيات بس.',
+      });
+      return;
+    }
+
     // ---------- audiobooks: list -> book -> file ----------
     if (data === 'abooks' || data.startsWith('abp:')) {
       const off = data.startsWith('abp:') ? Math.max(0, parseInt(data.slice(4), 10) || 0) : 0;
       await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
       let r = { books: [], hasMore: false };
-      try { r = await audioBookList(env, '', off, 8); } catch (e) { snapNote(); }
+      try { r = await audioSearchBooks(env, '', off, 8); } catch (e) { snapNote(); }
       if (!r.books.length) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: off ? 'لا مزيد من الكتب.' : 'قسم الكتب الصوتية بيتجهّز دلوقتي. جرّب تاني بعد شوية.' });
         return;
@@ -2554,6 +2586,7 @@ async function handleUpdate(env, update, ctx2) {
       if (off > 0) nav.push({ text: '⬅️ السابق', callback_data: 'abp:' + Math.max(0, off - 8) });
       if (r.hasMore) nav.push({ text: 'التالي ➡️', callback_data: 'abp:' + (off + 8) });
       if (nav.length) rows.push(nav);
+      rows.push([{ text: '🔍 بحث في الصوتيات', callback_data: 'abq' }]);
       const total = await audioCount(env);
       await tg(env, 'sendMessage', {
         chat_id: chatId,
@@ -3164,17 +3197,18 @@ async function handleApi(env, request, path, ctx2) {
         const hit = (b) => String(b.title || '').includes(tq) || String(b.author || '').includes(tq) || String(b.title || '').includes(nq);
         list = list.filter(hit);
         ownerBooks = ownerBooks.filter(hit);
-        const all = ownerBooks.concat(list);
+        const all = sortAudioBooks(ownerBooks.concat(list));
         const page = all.slice(off, off + limit + 1);
         return json({ books: page.slice(0, limit), hasMore: page.length > limit, total: null });
       }
-      const all = ownerBooks.concat(list);
+      const all = sortAudioBooks(ownerBooks.concat(list));
       const page = all.slice(off, off + limit + 1);
       return json({ books: page.slice(0, limit), hasMore: page.length > limit, total: (kvIdx.total || list.length) + ownerBooks.length });
     }
     try {
       const { books, hasMore } = await audioBookList(env, q, off, limit);
-      return json({ books, hasMore, total: q ? null : await audioCount(env) });
+      const sorted = sortAudioBooks(books);
+      return json({ books: sorted, hasMore, total: q ? null : await audioCount(env) });
     } catch (e) { snapNote(); return json({ books: [], hasMore: false, total: 0, error: 'db' }); }
   }
 
@@ -3717,6 +3751,7 @@ function publicFile(f) {
 import BUNDLED_AUDIO_MAP from './audio_map.js';
 import RECENT_FILES, { NEW_BASE } from './books_new.js';
 import COVERS_EXTRA from './covers_extra.js';
+import MUTOON_ORDER from './mutoon_order.js';
 const AUDIO_CH = 'SoundBooks1';
 // The private channel every library PDF is copied into (Ali's account owns it,
 // the bot and all three accounts are admins).
@@ -3816,6 +3851,25 @@ function cleanBookTitle(t) {
   return out.length >= 2 ? out : raw.trim();
 }
 
+// Rank of an audiobook inside the mutoon ordering: 1-20 the levels' mutoon,
+// 21-55 the additional ones, 0 for everything else (which comes after).
+function mutoonRank(b) {
+  if (!b) return 0;
+  const byId = MUTOON_ORDER.ids[String(b.id)];
+  if (byId) return byId;
+  const t = norm(b.title || '');
+  if (!t) return 0;
+  for (const [prefix, rank] of MUTOON_ORDER.titles) {
+    if (t.startsWith(norm(prefix))) return rank;
+  }
+  return 0;
+}
+function sortAudioBooks(list) {
+  return list.map((b, i) => ({ b, r: mutoonRank(b), i }))
+    .sort((x, y) => (x.r || 1e6) - (y.r || 1e6) || x.i - y.i)
+    .map(x => x.b);
+}
+
 function publicAudioBook(b) {
   const dur = Number(b.total_dur) || 0;
   return {
@@ -3854,6 +3908,32 @@ function publicAudioFile(f) {
     deliverable: Boolean(f.ch && f.msg),
   };
 }
+
+// One audiobook search for the bot and the app: the bundled KV index first
+// (no D1 read), the owner's added books merged in, everything ordered by the
+// mutoon rank. q matches the title and the reciter/author.
+async function audioSearchBooks(env, q, off, limit) {
+  const idx = await kvAudioIndex(env);
+  let owner = [];
+  try {
+    const r = await env.DB.prepare("SELECT * FROM audio_books WHERE ch = 'owner' ORDER BY first_msg DESC LIMIT 60").all();
+    owner = (r.results || []).map(publicAudioBook);
+  } catch (e) { owner = []; }
+  let list = [];
+  if (idx) list = idx.books || [];
+  else {
+    try { list = (await audioBookList(env, '', 0, 400)).books || []; } catch (e) { list = []; }
+  }
+  let all = sortAudioBooks(owner.concat(list));
+  if (q) {
+    const tq = String(q).trim(), nq = norm(q);
+    all = all.filter(b => String(b.title || '').includes(tq) || String(b.author || '').includes(tq)
+      || String(b.title || '').includes(nq));
+  }
+  const page = all.slice(off, off + limit);
+  return { books: page, hasMore: all.length > off + limit, total: all.length };
+}
+const AUDIO_WAIT = new Map();   // chatId -> {at} while the bot waits for a search term
 
 async function audioBookList(env, q, off, limit) {
   const rows = q
