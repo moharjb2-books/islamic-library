@@ -27,6 +27,40 @@
   --ink: #2b2620;
   --muted: #8a7f6f;
   --line: #e8e0cd;
+  --brand-ink: #1d2a4d;
+  --shadow: 0 1px 2px rgba(43, 38, 32, .06);
+}
+/* Dark palette: same identity (navy + gold), lit for a dark surface. The
+   attribute wins; with no choice stored the system setting decides. */
+[data-theme="dark"] {
+  --brand: #26365e;
+  --brand-dark: #1a2544;
+  --accent: #d8b64a;
+  --tag-bg: #262c38;
+  --tag-ink: #e3c874;
+  --cream: #101319;
+  --card: #171b23;
+  --ink: #ece6d9;
+  --muted: #9aa1ae;
+  --line: #262c38;
+  --brand-ink: #a8bce8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --brand: #26365e;
+    --brand-dark: #1a2544;
+    --accent: #d8b64a;
+    --tag-bg: #262c38;
+    --tag-ink: #e3c874;
+    --cream: #101319;
+    --card: #171b23;
+    --ink: #ece6d9;
+    --muted: #9aa1ae;
+    --line: #262c38;
+    --brand-ink: #a8bce8;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .35);
+  }
 }
 * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { overflow-x: hidden; max-width: 100vw; }
@@ -84,7 +118,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 
 /* ---------- sections ---------- */
 .sec-head { display: flex; justify-content: space-between; align-items: baseline; padding: 18px 18px 10px; }
-.sec-head h2 { font-size: 19px; color: var(--brand); }
+.sec-head h2 { font-size: 19px; color: var(--brand-ink); }
 .sec-head .more { font-size: 12.5px; color: var(--muted); }
 
 .list { padding: 0 14px; display: flex; flex-direction: column; gap: 12px; }
@@ -113,7 +147,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   background: var(--brand); color: #fff; font-size: 13.5px; font-weight: 700;
   padding: 9px 22px; border-radius: 11px; display: inline-flex; align-items: center; gap: 6px;
 }
-.dl.link { background: #fff; color: var(--brand); border: 1.5px solid var(--brand); }
+.dl.link { background: var(--card); color: var(--brand-ink); border: 1.5px solid var(--brand); }
 .dl.pending { background: #f1efe9; color: #8a8378; border: 1.5px solid #e2ded4; cursor: default; font-weight: 600; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .actions { gap: 6px; flex-wrap: nowrap; }
@@ -128,7 +162,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   margin: 18px 14px; background: #ece5d3; border-radius: 18px;
   display: flex; justify-content: space-around; padding: 16px 8px; text-align: center;
 }
-.stats b { display: block; font-size: 19px; color: var(--brand); }
+.stats b { display: block; font-size: 19px; color: var(--brand-ink); }
 .stats span { font-size: 12px; color: var(--muted); }
 
 .empty { text-align: center; color: var(--muted); padding: 44px 20px; font-size: 14.5px; line-height: 2; }
@@ -152,14 +186,15 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   font-size: 11.5px; color: var(--muted); padding: 2px 10px;
 }
 .nav button .ic { font-size: 19px; }
-.nav button.on { color: var(--brand); font-weight: 700; }
+.theme-btn { background: rgba(255,255,255,.14); border: 0; color: #fff; border-radius: 10px; padding: 4px 10px; font-size: 15px; cursor: pointer; }
+.nav button.on { color: var(--brand-ink); font-weight: 700; }
 
 /* ---------- admin ---------- */
 .panel {
   background: var(--card); border: 1px solid var(--line); border-radius: 20px;
   margin: 14px; padding: 18px;
 }
-.panel h2 { font-size: 18px; color: var(--brand); margin-bottom: 12px; }
+.panel h2 { font-size: 18px; color: var(--brand-ink); margin-bottom: 12px; }
 .panel .hint { font-size: 12.5px; color: var(--muted); margin-bottom: 12px; line-height: 1.8; }
 .row { display: flex; gap: 8px; }
 .row input, .row select {
@@ -203,7 +238,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .spin { text-align: center; padding: 30px; color: var(--muted); font-size: 13.5px; }
 /* ---------- audiobooks ---------- */
 .asearch-wrap { position: relative; margin: 10px 14px 4px; }
-.asearch { width: 100%; box-sizing: border-box; padding: 11px 62px 11px 14px; border-radius: 14px; border: 1px solid var(--line, #e5e0d5); background: #fff; font-size: 15px; font-family: inherit; color: inherit; }
+.asearch { width: 100%; box-sizing: border-box; padding: 11px 62px 11px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 15px; font-family: inherit; }
 .asearch-go { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); border: 0; background: var(--brand); color: #fff; border-radius: 10px; padding: 6px 12px; font-size: 13px; font-family: inherit; cursor: pointer; }
 .acover { position: relative; width: 64px; height: 86px; border-radius: 10px; overflow: hidden;
   flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
@@ -215,7 +250,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .ab-head h2 { font-size: 19px; line-height: 1.45; margin-bottom: 4px; }
 .ab-head .author { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
 .ab-head .meta { font-size: 12.5px; color: var(--muted); }
-.ab-back { margin: 4px 16px 8px; border: 1px solid var(--line); background: var(--card); color: var(--brand);
+.ab-back { margin: 4px 16px 8px; border: 1px solid var(--line); background: var(--card); color: var(--brand-ink);
   border-radius: 12px; padding: 8px 16px; font-family: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
 .afile { padding: 13px 14px; align-items: flex-start; }
 .afile h3 { font-size: 14.5px; line-height: 1.55; }
@@ -294,8 +329,8 @@ function tgConfirm(msg) {
       dlg.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:999';
       document.body.appendChild(dlg);
     }
-    dlg.innerHTML = `<div style="background:#fffdf7;border-radius:14px;padding:18px 20px;max-width:300px;text-align:center">
-      <div style="margin-bottom:14px;font-size:14.5px;color:#221f1a">${esc(msg)}</div>
+    dlg.innerHTML = `<div style="background:var(--card);border-radius:14px;padding:18px 20px;max-width:300px;text-align:center">
+      <div style="margin-bottom:14px;font-size:14.5px;color:var(--ink)">${esc(msg)}</div>
       <button id="cfmYes" class="btn" style="margin-left:8px">تأكيد</button>
       <button id="cfmNo" class="btn" style="background:#8a8171">إلغاء</button></div>`;
     dlg.style.display = 'flex';
@@ -513,8 +548,33 @@ function renderHistory() {
   }
 }
 
+// Theme: a stored choice wins; with nothing stored the phone's own setting
+// decides (the CSS media query handles that case with no attribute at all).
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t === 'dark' || t === 'light') root.setAttribute('data-theme', t);
+  else root.removeAttribute('data-theme');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const dark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  if (meta) meta.setAttribute('content', dark ? '#101319' : '#1d2a4d');
+}
+function currentTheme() {
+  const stored = localStorage.getItem('theme');
+  if (stored === 'dark' || stored === 'light') return stored;
+  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}
+window.toggleTheme = function() {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('theme', next);
+  applyTheme(next);
+  render();
+};
+applyTheme(localStorage.getItem('theme'));
+
 function headerHtml(title, sub) {
-  return `<div class="hero"><div class="top"><span>مكتبة الكتب</span><span>···</span></div>
+  const dark = currentTheme() === 'dark';
+  return `<div class="hero"><div class="top"><span>مكتبة الكتب</span>
+    <button class="theme-btn" onclick="toggleTheme()" aria-label="تبديل الوضع">${dark ? '☀️' : '🌙'}</button></div>
     <h1>${esc(title)}</h1><div class="sub" id="hsub">${esc(sub)}</div></div>`;
 }
 
@@ -787,7 +847,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226h</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226i</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -931,7 +991,7 @@ function renderAdmin() {
 
   <div class="panel"><h2>📣 رسالة جماعية</h2>
     <div class="hint">تُرسل لكل مستخدمي البوت. للصور والملفات: أرسلها للبوت بكابشن يبدأ بـ /broadcast من المحادثة.</div>
-    <div class="row"><textarea id="bcText" rows="3" style="flex:1;border:1px solid var(--line);background:#fbf7ec;border-radius:12px;padding:11px 14px;font-family:inherit;font-size:14px;outline:0;resize:vertical" placeholder="متن الرسالة..."></textarea></div>
+    <div class="row"><textarea id="bcText" rows="3" style="flex:1;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:11px 14px;font-family:inherit;font-size:14px;outline:0;resize:vertical" placeholder="متن الرسالة..."></textarea></div>
     <div class="row" style="margin-top:8px">
       <button class="btn" onclick="bcSend()">إرسال</button>
       <button class="btn" style="background:#5c5344" onclick="bcPreview()">معاينة العدد</button>
