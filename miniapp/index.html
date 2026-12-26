@@ -289,6 +289,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover .acglyph { opacity: .55; }
 .acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .acover.big { width: 112px; height: 150px; font-size: 40px; border-radius: 14px; }
+.acover.bc { width: 76px; height: 102px; border-radius: 8px; }
 .ab-head { display: flex; gap: 14px; align-items: flex-start; padding: 18px 16px 6px; }
 .ab-head h2 { font-size: 19px; line-height: 1.45; margin-bottom: 4px; }
 .ab-head .author { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
@@ -412,13 +413,13 @@ function cardHtml(f) {
   return `<div class="card">
     <div class="info">
       <h3>${esc(f.title)}</h3>
-      ${f.channel ? `<div class="fname" dir="ltr">@${esc(f.channel)}</div>` : ''}
       <div class="tags">
         <span class="tag ext">${esc(kind)}</span>
         ${f.size ? `<span class="tag size" dir="ltr">${esc(f.size)}</span>` : ''}
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
+    <div class="acover bc"><img src="${API}/cover/${f.id}" alt="" loading="lazy" onerror="this.remove()"></div>
   </div>`;
 }
 
@@ -643,10 +644,14 @@ window.goAdmin = function() { state.isAdminView = true; loadAdmin(); };
 
 function chipsHtml() {
   const counts = state.counts;
-  return `<div class="chips">` + Object.keys(EXT_LABELS).filter(k => k !== 'audio' || state.ext === 'audio' || (counts && counts.audio > 0)).map(k => {
-    const n = counts && !counts.capped && counts[k] !== undefined ? ` ${counts[k]}` : '';
-    return `<button class="chip ${(state.ext === k && !state.favOnly) ? 'on' : ''}" onclick="setExt('${k}')">${EXT_LABELS[k]}${n}</button>`;
-  }).join('') + `<button class="chip fav-chip ${state.favOnly ? 'on' : ''}" onclick="setFavFilter()">المفضلة</button></div>`;
+  const n = counts && !counts.capped && counts.all !== undefined ? ` ${counts.all}` : '';
+  const allOn = state.ext === 'all' && !state.favOnly;
+  return `<div class="chips">`
+    + `<button class="chip ${allOn ? 'on' : ''}" onclick="setExt('all')">الكل${n}</button>`
+    + `<button class="chip" onclick="setTab('audio')">🎧 الصوتيات</button>`
+    + `<button class="chip" onclick="setTab('dl')">⬇ تحميلاتي</button>`
+    + `<button class="chip fav-chip ${state.favOnly ? 'on' : ''}" onclick="setFavFilter()">☆ المفضلة</button>`
+    + `</div>`;
 }
 
 function extLinksHtml(q) {
@@ -895,7 +900,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226v2</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226y</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }

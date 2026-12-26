@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261226v2';
+const APP_VERSION = '20261226y';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -4015,6 +4015,43 @@ function sortAudioBooks(list) {
 
 // A cover drawn on the fly for a book with no artwork anywhere: the title and
 // the reciter on the app's own colours. No storage, no upload, no quota.
+// A real cover for a catalog file that has no artwork of its own: a book-shaped
+// card in the site's palette, seeded from the id so a book always looks the same.
+function bookCover(row) {
+  const id = Number(row && row.id) || 0;
+  const title = String((row && (row.title || row.file_name)) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const author = String((row && row.author) || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+  const ext = String((row && row.ext) || '').toUpperCase().slice(0, 5);
+  const ex = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const PALS = [
+    ['#7E0B16', '#C0142A'], ['#2F1B12', '#7A3B1E'], ['#0F3D3A', '#1F6F63'],
+    ['#2A1A3E', '#5B3A78'], ['#3A2A12', '#8A6516'], ['#12233A', '#2A4C74'],
+  ];
+  const pal = PALS[Math.abs(id) % PALS.length];
+  const words = title.split(' ').filter(Boolean);
+  const lines = []; let line = '';
+  for (const w of words) {
+    if ((line + ' ' + w).trim().length > 13 && line) { lines.push(line.trim()); line = w; } else line += ' ' + w;
+  }
+  if (line.trim()) lines.push(line.trim());
+  const shown = lines.slice(0, 5);
+  const lh = 46;
+  const y0 = 300 - ((shown.length - 1) * lh) / 2;
+  const texts = shown.map((l, i) =>
+    `<text x="200" y="${y0 + i * lh}" text-anchor="middle" fill="#FFF6EC" font-size="34" font-weight="bold" font-family="serif" direction="rtl">${ex(l)}</text>`
+  ).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600">`
+    + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pal[0]}"/><stop offset="1" stop-color="${pal[1]}"/></linearGradient></defs>`
+    + `<rect width="400" height="600" fill="url(#g)"/>`
+    + `<rect x="18" y="18" width="364" height="564" rx="10" fill="none" stroke="#E2A94A" stroke-opacity="0.75" stroke-width="2.5"/>`
+    + `<line x1="150" y1="${y0 - 52}" x2="250" y2="${y0 - 52}" stroke="#E2A94A" stroke-width="2.5" stroke-opacity="0.85"/>`
+    + texts
+    + (author ? `<text x="200" y="${y0 + (shown.length - 1) * lh + 58}" text-anchor="middle" fill="#F0C878" font-size="22" font-family="sans-serif" direction="rtl">${ex(author)}</text>` : '')
+    + (ext ? `<text x="200" y="548" text-anchor="middle" fill="#E2A94A" font-size="18" font-family="sans-serif">${ex(ext)}</text>` : '')
+    + `</svg>`;
+  return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=604800', 'x-robots-tag': 'noindex' } });
+}
+
 function generatedCover(b) {
   const title = String((b && b.title) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
   const author = String((b && b.author) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -4630,7 +4667,18 @@ async function handleFetch(request, env, ctx) {
         const bin = Uint8Array.from(atob(EXTRA_COVER), ch => ch.charCodeAt(0));
         return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
       }
-      if (!b) return new Response('', { status: 404 });
+      if (!b) {
+        // A catalog file (not an audiobook): serve a real cover of its own,
+        // generated from its title and cached at the edge.
+        const ckBook = new Request('https://bookcover.internal/' + bid);
+        try { const hit = await caches.default.match(ckBook); if (hit) return hit; } catch (e) {}
+        let row = null;
+        try { row = await getFileById(env, bid); } catch (e) { row = null; }
+        if (!row) return new Response('', { status: 404 });
+        const res = bookCover(row);
+        try { ctx.waitUntil(caches.default.put(ckBook, res.clone())); } catch (e) {}
+        return res;
+      }
       // The picture itself travels in the KV catalog: the channel scan read it
       // from the source post, so no Bot API file_id and no D1 row is needed.
       if (extraBook(bid) && EXTRA_COVER) {
