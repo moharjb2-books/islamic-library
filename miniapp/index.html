@@ -797,15 +797,18 @@ function coverHtml(b, cls) {
     + `</div>`;
 }
 
+function metaHtml(parts) {
+  return parts.filter(Boolean).map(x => `<span dir="ltr">${esc(x)}</span>`).join(' · ');
+}
+
 function audioBookCard(b) {
-  const meta = [b.files ? `${b.files.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '']
-    .filter(Boolean).join(' · ');
+  const meta = metaHtml([b.files ? `${b.files.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '']);
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
     ${coverHtml(b, 'big')}
     <div class="info">
       <h3>${esc(b.title)}</h3>
       ${b.author ? `<div class="fname">🎙 ${esc(b.author)}</div>` : ''}
-      <div class="fsize">${esc(meta)}</div>
+      <div class="fsize">${meta}</div>
       <div class="tags"><span class="tag ext">صوتي</span>${b.size ? `<span class="tag size" dir="ltr">${esc(b.size)}</span>` : ''}</div>
     </div>
   </div>`;
@@ -832,12 +835,12 @@ function renderAudioList() {
 function audioFileRow(f) {
   const main = (f.descr || f.title || f.file_name || 'ملف').trim();
   const sub = (f.descr && f.title && f.title !== f.descr) ? f.title : '';
-  const meta = [f.performer ? '🎙 ' + f.performer : '', f.dur_text || '', f.size || ''].filter(Boolean).join(' · ');
+  const meta = metaHtml([f.performer ? '🎙 ' + f.performer : '', f.dur_text || '', f.size || '']);
   return `<div class="card afile">
     <div class="info">
       <h3><span class="aord">${esc(String(f.ord + 1))}</span> ${esc(main)}</h3>
       ${sub ? `<div class="ab-desc">${esc(sub)}</div>` : ''}
-      <div class="fname">${esc(meta)}</div>
+      <div class="fname">${meta}</div>
       ${f.link ? `<button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>`
         : `<span class="dl pending">⏳ قيد التجهيز</span>`}
     </div>
@@ -846,12 +849,11 @@ function audioFileRow(f) {
 
 function renderAudioBook() {
   const r = state.audioBook, b = r.book, files = r.files || [];
-  const meta = [files.length ? `${files.length.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '', b.size || '']
-    .filter(Boolean).join(' · ');
+  const meta = metaHtml([files.length ? `${files.length.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '', b.size || '']);
   const head = `<div class="ab-head">${coverHtml(b, 'big')}
     <div><h2>${esc(b.title)}</h2>
       ${b.author ? `<div class="author">🎙 ${esc(b.author)}</div>` : ''}
-      <div class="meta">${esc(meta)}</div>
+      <div class="meta">${meta}</div>
     </div></div>
     <button class="ab-back" onclick="closeAudioBook()">→ رجوع للكتب الصوتية</button>`;
   const body = files.length
@@ -884,7 +886,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226r</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226s</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
