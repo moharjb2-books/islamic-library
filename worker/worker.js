@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261226y';
+const APP_VERSION = '20261226p1';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -612,7 +612,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
   const startPos = Math.floor(rawOffset / 1000);
   const offset = rawOffset % 1000;
   const nq = norm(q);
-  const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20)).filter(x => !(x.startsWith('ال') && x.length === 3));
+  const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20)).filter(x => x.length > 1).filter(x => !(x.startsWith('ال') && x.length === 3));
   if (!words.length && !nq) {
     const latest = await snapGet('/latest.json');
     const rows = (latest.items || []).map(snapRowFile)
@@ -620,27 +620,50 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
     return { items: rows.slice(offset, offset + limit), hasMore: offset + limit < rows.length, counts: null };
   }
   if (!words.length) return { items: [], hasMore: false };
-  const lists = (await Promise.all(words.map(snapPostings))).filter(l => l.length);
-  if (lists.length < words.length) {
+  // Arabic titles glue the conjunction to the word («وأدلته»), so a query word
+  // «أدلته» would never meet it. Match each word with and without the leading و.
+  const wordLists = await Promise.all(words.map(async w => {
+    const vs = w.length > 3 ? [w, w.startsWith('و') ? w.slice(1) : 'و' + w] : [w];
+    const ls = await Promise.all(vs.map(v => snapPostings(v).catch(() => [])));
+    const set = new Set();
+    for (const l of ls) for (const id of l) set.add(id);
+    return [...set].sort((a, b) => a - b);
+  }));
+  const lists = wordLists.filter(l => l.length);
+  if (!lists.length) {
     if (offset === 0 && q) {
       const fz = await fuzzyFill(q, [], ext, includeAudio, 10);
       if (fz.length) return { items: fz.slice(0, limit), hasMore: false, counts: { all: fz.length, capped: false }, fuzzy: true };
     }
     return { items: [], hasMore: false };
   }
-  lists.sort((a, b) => a.length - b.length);
-  let cand = lists[0];
-  for (let i = 1; i < lists.length && cand.length; i++) {
-    const s = new Set(lists[i]);
-    cand = cand.filter(x => s.has(x));
+  let cand = [];
+  let orRanked = null;
+  if (lists.length === words.length) {
+    // Every word hit: intersect for the precise match set.
+    lists.sort((a, b) => a.length - b.length);
+    cand = lists[0];
+    for (let i = 1; i < lists.length && cand.length; i++) {
+      const s = new Set(lists[i]);
+      cand = cand.filter(x => s.has(x));
+    }
+  }
+  if (!cand.length) {
+    // OR fallback. A word the title does not carry ("موسوعة", "الطبعة الرابعة")
+    // used to empty the result set; rank by how many query words each book hits
+    // instead, so the extra words only push a book down, never hide it.
+    const score = new Map();
+    for (const l of lists) for (const id of l) score.set(id, (score.get(id) || 0) + 1);
+    orRanked = [...score.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(e => e[0]);
+    cand = orRanked;
   }
   // Forced-channel (cr_wrr) rows form a contiguous id block. Scan that block
   // first so the owner's channel always tops the results, then the rest
   // newest-first. Without this, common words surface only the latest channel.
-  let ordered = null;  // explicit scan sequence when a forced block exists
+  let ordered = orRanked;  // OR ranking is already the scan order
   try {
     const meta = await snapMeta();
-    if (meta && meta.forced_lo != null && meta.forced_hi != null && cand.length > 1) {
+    if (!orRanked && meta && meta.forced_lo != null && meta.forced_hi != null && cand.length > 1) {
       let a = 0, b = cand.length;
       while (a < b) { const m = (a + b) >> 1; if (cand[m] < meta.forced_lo) a = m + 1; else b = m; }
       const lo = a;
@@ -1030,6 +1053,13 @@ async function snapSuggest(q, limit, minScore = 0.8, withRow = false) {
   return rankScored(scoredRows, limit, new Set());
 }
 async function getFileById(env, id) {
+  const _row = await _getFileById(env, id);
+  if (_row && Number(id) === PINNED_ID) {
+    return Object.assign({}, _row, { title: PINNED_TITLE, delivery: 'copy', channel: PINNED_STORE_CH, message_id: PINNED_STORE_MSG });
+  }
+  return _row;
+}
+async function _getFileById(env, id) {
   // Delivery ids come from search results. The snapshot covers the full
   // catalog, D1 only a subset, so a D1 miss must fall through to the snapshot
   // instead of answering "file no longer available".
@@ -1751,6 +1781,33 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       }
     } catch (e) {}
   }
+  // One search for both the bot and the mini app: the bundle-only books (ids
+  // from NEW_BASE up, added after the snapshot was built) are merged here, and
+  // the page is re-ranked by how many query words each title carries. Doing it
+  // inside searchFiles is what keeps the bot and the app showing the same order
+  // for the same query — two separate merge sites drifted apart once already.
+  if (offset === 0) {
+    // Same cleaning and same channel order for every caller (bot + app).
+    base.items = polishLocal(base.items || [], env.MAIN_CHANNEL, base.fuzzy || !q);
+    const seen = new Set((base.items || []).map(f => f.id));
+    const fresh = recentMatches(q, ext, limit).filter(f => !seen.has(f.id));
+    if (fresh.length) base.items = fresh.concat(base.items || []).slice(0, Math.max(limit * 2, fresh.length));
+    if (q && base.items.length > 1) {
+      const qw = norm(q).split(/\s+/).filter(w => w.length > 1);
+      const nqFull = norm(q);
+      const score = f => {
+        const nt = norm(f.title);
+        const t = nt + ' ' + norm(f.author || '');
+        let n = 0;
+        for (const w of qw) if (t.includes(w) || t.includes(w.replace(/^و/, ''))) n++;
+        if (nqFull && nt.includes(nqFull)) n += 3;
+        return n;
+      };
+      const scored = base.items.map((f, i) => ({ f, i, s: score(f) }));
+      scored.sort((a, b) => b.s - a.s || a.i - b.i);
+      base.items = scored.map(x => x.f).slice(0, limit);
+    }
+  }
   return base;
 }
 async function countExt(env, q) {
@@ -2012,8 +2069,9 @@ async function deliverFile(env, settings, chatId, file) {
     // instead of failing the download.
   }
   if (file.delivery === 'copy' && file.channel && file.message_id) {
+    const fromChat = String(file.channel).startsWith('-') ? String(file.channel) : '@' + file.channel;
     const r = await tg(env, 'copyMessage', {
-      chat_id: chatId, from_chat_id: '@' + file.channel,
+      chat_id: chatId, from_chat_id: fromChat,
       message_id: file.message_id, protect_content: protect,
     });
     if (r && r.ok) {
@@ -2039,6 +2097,11 @@ async function deliverFile(env, settings, chatId, file) {
 
 let forcedCache = { at: 0, list: null };
 async function forcedList(env) {
+  // No gate: an empty list means every membership check passes. The old
+  // per-channel logic is kept below as forcedListLegacy for reference.
+  return [];
+}
+async function forcedListLegacy(env) {
   if (forcedCache.list && (Date.now() - forcedCache.at) < 300000) return forcedCache.list;
   try {
     const rows = await env.DB.prepare('SELECT username FROM forced_channels WHERE active = 1').all();
@@ -2073,7 +2136,11 @@ async function forcedList(env) {
 }
 
 const memberCache = new Map();  // userId -> {at, missing}; Telegram calls are the slowest hop
-async function checkForced(env, userId, fresh) {
+// The owner removed the subscription gate: the bot is open to anyone, on every
+// path (/start, search, download, audiobooks). checkForced stays as a no-op so
+// every call site keeps working without a rewrite.
+async function checkForced(env, userId, fresh) { return []; }
+async function checkForcedLegacy(env, userId, fresh) {
   const hit = !fresh && memberCache.get(userId);
   if (hit && Date.now() - hit.at < 600000) return hit.missing;
   const list = await forcedList(env);
@@ -2324,7 +2391,21 @@ async function handleUpdate(env, update, ctx2) {
       if (param.startsWith('dl_') || param.startsWith('book_')) {
         const id = parseInt(param.replace(/^(dl_|book_)/, ''), 10);
         if (Number.isFinite(id) && id > 0) {
-          const file = await getFileById(env, id);
+          let file = null;
+          if (id >= NEW_BASE) {
+            // Books added to the bundle after the snapshot was built (a share
+            // link for one of them used to answer "not in the library").
+            const fresh = recentById(id);
+            if (fresh) {
+              file = Object.assign({}, fresh, {
+                message_id: fresh.msg,
+                delivery: fresh.stored ? 'copy' : undefined,
+                link: fresh.stored ? '' : 'https://t.me/' + fresh.channel + '/' + fresh.msg,
+              });
+            }
+          } else {
+            file = await getFileById(env, id);
+          }
           if (file) {
             defer(ctx2, tg(env, 'setChatMenuButton', {
               chat_id: chatId,
@@ -2445,7 +2526,10 @@ async function handleUpdate(env, update, ctx2) {
       const audioAsked = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(text);
       let searchQ = text;
       let found = await searchFiles(env, searchQ, 'all', 0, perPage, audioAsked).catch(() => ({ items: [], hasMore: false }));
-      let local = polishLocal(found.items, env.MAIN_CHANNEL, found.fuzzy);
+      // searchFiles already cleans and orders the page; a second polishLocal here
+      // pulled the owner's channel back to the top and made the bot disagree
+      // with the mini app for the same query.
+      let local = (found.items || []).slice();
       // Nothing found: a short query is usually a typo'd title, so it keeps the
       // "هل تقصد" path. A phrase (4+ words) gets the smart retry with the words
       // that carry meaning, which is what he asked for.
@@ -2800,7 +2884,18 @@ async function handleUpdate(env, update, ctx2) {
     }
     if (data.startsWith('dl:')) {
       const id = parseInt(data.slice(3), 10);
-      const file = await getFileById(env, id);
+      // Bundle-only books (ids from NEW_BASE up) are not in the snapshot/D1
+      // catalog: resolving them here is what makes their card's download button
+      // work instead of answering "الملف لم يعد متاحًا".
+      let file = null;
+      if (id >= NEW_BASE) {
+        const fresh = recentById(id);
+        if (fresh) file = Object.assign({}, fresh, { message_id: fresh.msg,
+          delivery: fresh.stored ? 'copy' : undefined,
+          link: fresh.stored ? '' : 'https://t.me/' + fresh.channel + '/' + fresh.msg });
+      } else {
+        file = await getFileById(env, id);
+      }
       if (!file) {
         await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'الملف لم يعد متاحًا', show_alert: true });
         return;
@@ -3141,7 +3236,7 @@ async function handleApi(env, request, path, ctx2) {
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v36|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v41|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3172,14 +3267,9 @@ async function handleApi(env, request, path, ctx2) {
     const { items, hasMore } = sr;
     // "Latest additions" is a date list: never re-order it by channel, or a book
     // from any other source lands below the main channel's whole shelf.
-    let local = polishLocal(items, env.MAIN_CHANNEL, sr.fuzzy || !q).filter(f => !garbledTitle(f.title));
+    let local = (items || []).slice();
     // Newest first from the bundle, so an addition from this morning is visible
     // even while the snapshot and D1 are both stale.
-    if (off === 0) {
-      const seen = new Set(local.map(f => f.id));
-      const fresh = recentMatches(q, ext, perPage).filter(f => !seen.has(f.id));
-      if (fresh.length) local = fresh.concat(local).slice(0, Math.max(perPage, fresh.length));
-    }
     if (q) {
       const u = await apiUser(env, request).catch(() => null);
       defer(ctx2, logSearch(env, u && u.id ? u.id : 0, usedQ, local.length));
@@ -3193,6 +3283,10 @@ async function handleApi(env, request, path, ctx2) {
     const external = (aj2 || []).slice(0, cap).map(a2 => ({ title: a2.title, url: a2.url, src: 'aj', kind: a2.kind || '', sizeMb: a2.sizeMb || 0 }))
       .concat((ext2 || []).slice(0, cap).map(e2 => ({ title: e2.title, url: e2.url, src: 'wq', kind: e2.kind || '', sizeMb: e2.sizeMb || 0 })))
       .concat((kb2 || []).slice(0, cap).map(k2 => ({ title: k2.title, url: k2.pdf || k2.url, src: 'kb', kind: k2.kind || '', sizeMb: k2.pdfSize || 0 })));
+    if (!q && off === 0 && ext === 'all') {
+      const pin = await pinnedFile(env);
+      if (pin) local = [pin].concat(local.filter(f => f && f.id !== pin.id)).slice(0, Math.max(perPage, local.length + 1));
+    }
     const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
@@ -3763,16 +3857,52 @@ function recentById(id) {
 }
 
 function recentMatches(q, ext, perPage) {
-  const out = [];
+  // Newest first: the bundle is appended in discovery order, so the last entry
+  // is the freshest book. Sorting by date is what makes a book added a minute
+  // ago sit directly under the pinned one instead of at the bottom of 1800.
+  const hits = [];
   const nq = q ? norm(q) : '';
-  for (let i = 0; i < RECENT_FILES.length && out.length < perPage; i++) {
+  const qw = nq ? nq.split(/\s+/).filter(w => w.length > 1) : [];
+  for (let i = 0; i < RECENT_FILES.length; i++) {
     const r = RECENT_FILES[i];
+    if (!r) continue;
     if (ext && ext !== 'all' && ext !== 'audio' && r.e !== ext) continue;
     if (ext === 'audio' && !isAudioExt(r.e)) continue;
-    if (nq && !norm(r.t).includes(nq)) continue;
-    out.push(recentFile(i));
+    if (!String(r.t || '').trim()) continue;   // a blank title is not a book card
+    let score = 0;
+    if (qw.length) {
+      // Same rule as the snapshot search: any query word may hit, more hits
+      // rank higher, and an extra word never hides the book.
+      const nt = norm(r.t);
+      const t = nt + ' ' + norm(r.author || '');
+      for (const w of qw) if (t.includes(w) || t.includes(w.replace(/^و/, ''))) score++;
+      if (nt.includes(nq)) score += 3;
+      if (!score) continue;
+    }
+    hits.push({ i, d: Number(r.d) || 0, s: score });
   }
-  return out;
+  hits.sort((a, b) => b.s - a.s || b.d - a.d || b.i - a.i);
+  return hits.slice(0, perPage).map(h => recentFile(h.i));
+}
+
+// A book the owner pinned: it stays first in "latest additions" and every new
+// book is listed under it, whatever the date order says.
+const PINNED_ID = 32711;
+const PINNED_STORE_CH = '6015972238';
+const PINNED_STORE_MSG = 1639;
+const PINNED_TITLE = 'شرح كتاب التوحيد — القول المفيد (ابن عثيمين)';
+let _pinCache = { at: 0, f: null };
+async function pinnedFile(env) {
+  if (_pinCache.f && Date.now() - _pinCache.at < 3600e3) return _pinCache.f;
+  let row = null;
+  try { row = await getFileById(env, PINNED_ID); } catch (e) { row = null; }
+  if (!row) return null;
+  const f = Object.assign(publicFile(row), {
+    title: PINNED_TITLE, pinned: true, delivery: 'copy',
+    channel: PINNED_STORE_CH, message_id: PINNED_STORE_MSG,
+  });
+  _pinCache = { at: Date.now(), f };
+  return f;
 }
 
 // ---------- favourites (KV-first) ----------
@@ -4015,6 +4145,31 @@ function sortAudioBooks(list) {
 
 // A cover drawn on the fly for a book with no artwork anywhere: the title and
 // the reciter on the app's own colours. No storage, no upload, no quota.
+// ---------- collected covers (Durable Object, SQLite) ----------
+// The book files themselves carry no artwork, so a background job downloads
+// each book, renders its first page, and stores the picture here. No KV or D1
+// budget is involved, which is why this keeps working on a capped day.
+async function coverDo(env) {
+  try { return env && env.FAV ? env.FAV.get(env.FAV.idFromName('covers')) : null; } catch (e) { return null; }
+}
+async function coverGet(env, id) {
+  const stub = await coverDo(env);
+  if (!stub) return null;
+  try {
+    const r = await stub.fetch('https://fav/img/' + encodeURIComponent(String(id)));
+    if (!r.ok) return null;
+    const buf = await r.arrayBuffer();
+    if (!buf || !buf.byteLength) return null;
+    return new Response(buf, {
+      headers: {
+        'content-type': r.headers.get('x-kind') === 'photo' ? 'image/jpeg' : 'image/jpeg',
+        'cache-control': 'public, max-age=604800, immutable',
+        'x-robots-tag': 'noindex',
+      },
+    });
+  } catch (e) { return null; }
+}
+
 // A real cover for a catalog file that has no artwork of its own: a book-shaped
 // card in the site's palette, seeded from the id so a book always looks the same.
 function bookCover(row) {
@@ -4654,6 +4809,10 @@ async function handleFetch(request, env, ctx) {
     if (path.startsWith('/cover/')) {
       const bid = parseInt(path.slice(7), 10);
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
+      // A real cover collected from the book itself (first page) or from the
+      // source post's photo wins over anything generated.
+      const stored = await coverGet(env, bid);
+      if (stored) return stored;
       let b = await kvAudioMeta(env, bid);
       if (!b && !(await kvAudioIndex(env))) {
         try { b = await env.DB.prepare('SELECT id, cover_file_id, cover_url FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; }
@@ -4821,6 +4980,50 @@ async function handleFetch(request, env, ctx) {
       return json({ ok: true }, 200, false);
     }
 
+    if (path === '/ingest/cover') {
+      const url0 = new URL(request.url);
+      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (request.method === 'GET') {
+        const cid = Number(url0.searchParams.get('id')) || 0;
+        const stub = await coverDo(env);
+        if (!stub) return json({ ok: false });
+        const r = await stub.fetch('https://fav/cover-has?id=' + cid);
+        return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+      }
+      const body0 = await request.json().catch(() => ({}));
+      const stub = await coverDo(env);
+      if (!stub) return json({ ok: false }, 500);
+      const r = await stub.fetch('https://fav/cover-put', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: body0.id, b64: body0.b64, kind: body0.kind }) });
+      return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+    }
+
+    if (path === '/ingest/coverdel') {
+      const url0 = new URL(request.url);
+      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      const stub = await coverDo(env);
+      if (!stub) return json({ ok: false }, 500);
+      const r = await stub.fetch('https://fav/cover-del?id=' + (Number(url0.searchParams.get('id')) || 0));
+      return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+    }
+
+    if (path === '/ingest/coverids') {
+      const url0 = new URL(request.url);
+      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      const stub = await coverDo(env);
+      if (!stub) return json({ ok: false }, 500);
+      const r = await stub.fetch('https://fav/cover-ids');
+      return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+    }
+
+    if (path === '/ingest/coverstats') {
+      const url0 = new URL(request.url);
+      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      const stub = await coverDo(env);
+      if (!stub) return json({ ok: false }, 500);
+      const r = await stub.fetch('https://fav/cover-stats');
+      return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+    }
+
     if (path.startsWith('/ingest')) return handleIngest(env, request);
 
     if (path.startsWith('/api/')) return handleApi(env, request, path, ctx);
@@ -4842,8 +5045,46 @@ export class FavStore {
     sql.exec('CREATE TABLE IF NOT EXISTS fav (uid TEXT NOT NULL, id INTEGER NOT NULL, payload TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, id))');
     sql.exec('CREATE TABLE IF NOT EXISTS meta (uid TEXT PRIMARY KEY, migrated INTEGER NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS gone (uid TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (uid, id))');
+    sql.exec('CREATE TABLE IF NOT EXISTS covers (id INTEGER PRIMARY KEY, jpeg BLOB NOT NULL, kind TEXT, at INTEGER)');
   }
   async fetch(request) {
+    const u = new URL(request.url);
+    const sqlc = this.state.storage.sql;
+    if (u.pathname.startsWith('/img/')) {
+      const cid = Number(u.pathname.slice(5)) || 0;
+      const rows = [...sqlc.exec('SELECT jpeg, kind FROM covers WHERE id = ?', cid)];
+      if (!rows.length) return new Response('', { status: 404 });
+      const r = rows[0];
+      return new Response(r.jpeg, { headers: { 'content-type': 'image/jpeg', 'x-kind': String(r.kind || 'page') } });
+    }
+    if (u.pathname === '/cover-put') {
+      const b0 = await request.json().catch(() => ({}));
+      const cid = Number(b0.id) || 0;
+      if (!cid || !b0.b64) return new Response('', { status: 400 });
+      const bin = Uint8Array.from(atob(b0.b64), ch => ch.charCodeAt(0));
+      sqlc.exec('INSERT OR REPLACE INTO covers (id, jpeg, kind, at) VALUES (?, ?, ?, ?)', cid, bin, String(b0.kind || 'page'), Date.now());
+      return Response.json({ ok: true });
+    }
+    if (u.pathname === '/cover-del') {
+      const cid = Number(u.searchParams.get('id')) || 0;
+      sqlc.exec('DELETE FROM covers WHERE id = ?', cid);
+      return Response.json({ ok: true });
+    }
+    if (u.pathname === '/cover-ids') {
+      const ids = [...sqlc.exec('SELECT id FROM covers')].map(r => Number(r.id));
+      return Response.json({ ok: true, ids });
+    }
+    if (u.pathname === '/cover-stats') {
+      const rows = [...sqlc.exec('SELECT kind, COUNT(*) AS c FROM covers GROUP BY kind')];
+      const out = {};
+      for (const r of rows) out[String(r.kind)] = Number(r.c);
+      return Response.json({ ok: true, counts: out, total: rows.reduce((a, r) => a + Number(r.c), 0) });
+    }
+    if (u.pathname === '/cover-has') {
+      const cid = Number(u.searchParams.get('id')) || 0;
+      const rows = [...sqlc.exec('SELECT 1 FROM covers WHERE id = ?', cid)];
+      return Response.json({ ok: true, has: rows.length > 0 });
+    }
     const b = await request.json().catch(() => ({}));
     const uid = String(b.uid || '');
     if (!uid) return new Response(JSON.stringify({ error: 'uid' }), { status: 400, headers: { 'content-type': 'application/json' } });

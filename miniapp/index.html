@@ -474,6 +474,13 @@ window.download = function(id, direct) {
       toast('جاري التحميل — وهيوصلك كمان في المحادثة مع البوت');
     }
     saveHistory(id, f);
+  } else if (f && (f.deliverable || f.delivery === 'copy')) {
+    // Deliver inside the bot instead of opening a t.me link in another app:
+    // the worker copies the file from the storage channel straight to the chat.
+    saveHistory(id, f);
+    api('/api/send', { method: 'POST', data: { file_id: id } })
+      .then(() => toast('هيوصلك الملف في المحادثة مع البوت'))
+      .catch(() => { if (f.link) { if (tg) tg.openTelegramLink(f.link); else window.open(f.link, '_blank'); } });
   } else if (f && f.link) {
     if (tg) tg.openTelegramLink(f.link); else window.open(f.link, '_blank');
   }
