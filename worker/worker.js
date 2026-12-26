@@ -3149,16 +3149,28 @@ async function handleApi(env, request, path, ctx2) {
     const off = Math.max(0, parseInt(url.searchParams.get('off') || '0', 10) || 0);
     const limit = Math.min(60, Math.max(1, parseInt(url.searchParams.get('limit') || '24', 10) || 24));
     const kvIdx = await kvAudioIndex(env);
+    // Books the owner added from the bot live only in D1 (ch='owner'): the KV
+    // index is a snapshot and cannot be rewritten inside the daily write
+    // budget. One tiny bounded read keeps them visible in the app.
+    let ownerBooks = [];
+    try {
+      const orows = await env.DB.prepare("SELECT * FROM audio_books WHERE ch = 'owner' ORDER BY first_msg DESC LIMIT 60").all();
+      ownerBooks = (orows.results || []).map(publicAudioBook);
+    } catch (e) { ownerBooks = []; }
     if (kvIdx) {
       let list = kvIdx.books;
       if (q) {
         const tq = String(q).trim(), nq = norm(q);
-        list = list.filter(b => String(b.title || '').includes(tq)
-          || String(b.author || '').includes(tq)
-          || String(b.title || '').includes(nq));
+        const hit = (b) => String(b.title || '').includes(tq) || String(b.author || '').includes(tq) || String(b.title || '').includes(nq);
+        list = list.filter(hit);
+        ownerBooks = ownerBooks.filter(hit);
+        const all = ownerBooks.concat(list);
+        const page = all.slice(off, off + limit + 1);
+        return json({ books: page.slice(0, limit), hasMore: page.length > limit, total: null });
       }
-      const page = list.slice(off, off + limit + 1);
-      return json({ books: page.slice(0, limit).map(publicAudioBook), hasMore: page.length > limit, total: q ? null : kvIdx.total });
+      const all = ownerBooks.concat(list);
+      const page = all.slice(off, off + limit + 1);
+      return json({ books: page.slice(0, limit), hasMore: page.length > limit, total: (kvIdx.total || list.length) + ownerBooks.length });
     }
     try {
       const { books, hasMore } = await audioBookList(env, q, off, limit);
@@ -3171,6 +3183,14 @@ async function handleApi(env, request, path, ctx2) {
     if (!bid) return json({ error: 'bad id' }, 400);
     const kb = await kvAudioBook(env, bid);
     if (kb) return json({ book: publicAudioBook(kb), files: (kb.files || []).map(publicAudioFile) });
+    // A book the owner added from the bot is D1-only.
+    try {
+      const ob = await env.DB.prepare("SELECT * FROM audio_books WHERE id = ? AND ch = 'owner'").bind(bid).first();
+      if (ob) {
+        const ofs = await env.DB.prepare('SELECT * FROM audio_files WHERE book_id = ? ORDER BY ord, id').bind(bid).all();
+        return json({ book: publicAudioBook(ob), files: (ofs.results || []).map(publicAudioFile) });
+      }
+    } catch (e) { snapNote(); }
     // With a KV index present the answer is authoritative: an id it does not
     // hold is a bad id, not a reason to fall through to D1.
     if (await kvAudioIndex(env)) return json({ error: 'not_found' }, 404);
