@@ -3092,7 +3092,7 @@ async function handleApi(env, request, path, ctx2) {
   // real title/author here instead of showing "ملف #<id>".
   if (path === '/api/file' && Number(url.searchParams.get('id')) >= NEW_BASE) {
     const fresh = recentById(Number(url.searchParams.get('id')));
-    if (fresh) return json({ item: publicFile(fresh) });
+    if (fresh) return json({ item: publicFile(Object.assign({ delivery: 'copy' }, fresh)) });
   }
 
   if (path === '/api/file') {
