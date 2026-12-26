@@ -17,6 +17,7 @@ BOT_USERNAME = "ISLAMIC_BOOKS_LIBRbot"
 MAIN_CHANNEL = "cr_wrr"
 FORCED_CHANNELS = "cr_wrr"
 OWNER_ID = "8036989596"
+STORE_CHANNEL = "zad_audiobooks"
 MINIAPP_URL = "https://moharjb2-books.github.io/islamic-library/miniapp/"
 # Read-only deep health key for the monitor agent (GET /health/deep?key=...)
 MONITOR_KEY = "e190dd8a4b975cd23700f8541d4b7af9"
