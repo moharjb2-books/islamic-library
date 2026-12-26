@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261226x';
+const APP_VERSION = '20261226v2';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -3385,17 +3385,19 @@ async function handleApi(env, request, path, ctx2) {
     if (await bumpCounter('fav', user.id, 60)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
     }
-    let list = await favLoad(env, user.id);
-    let ready = true;
-    if (list === null) {
-      list = await favMigrate(env, user.id);
-      if (list === null) { ready = false; list = []; }
+    let st = await favState(env, user.id);
+    if (st.state === 'unknown') {
+      // The old list cannot be read (D1 quota). Record this tap on its own:
+      // nothing is overwritten, and the old list is merged in later.
+      let obj = null;
+      try { const row = await getFileById(env, fid); if (row) obj = publicFile(row); } catch (e) { obj = null; }
+      if (!obj) obj = { id: fid };
+      obj.at = Date.now();
+      if (body.on) await favAddOne(env, user.id, obj);
+      else await favDelOne(env, user.id, fid);
+      return json({ ok: true, storage: 'do', pending_merge: true });
     }
-    if (!ready) {
-      // The old list could not be read (D1 quota). Writing now would save a
-      // short list over the real one and lose the books he saved before.
-      return json({ error: 'storage_busy', message: 'الحفظ متعطل مؤقتًا لحد ما الحد اليومي يرجع. جرّب بعد ٢:٠٠ صباحًا.' }, 503);
-    }
+    let list = st.items;
     if (body.on) {
       if (!list.some(x => x && x.id === fid)) {
         let obj = null;
@@ -3407,7 +3409,8 @@ async function handleApi(env, request, path, ctx2) {
     } else {
       list = list.filter(x => !x || x.id !== fid);
     }
-    if (await favSave(env, user.id, list)) return json({ ok: true, count: list.length, storage: 'kv' });
+    const where = await favSave(env, user.id, list);
+    if (where) return json({ ok: true, count: list.length, storage: where });
     // KV refused (quota or outage): keep the old path working instead of losing the tap.
     try {
       if (body.on) {
@@ -3419,13 +3422,23 @@ async function handleApi(env, request, path, ctx2) {
     } catch (e) { snapNote(); return dbDown(); }
   }
 
+  // Ops on the favourites store, for the owner's maintenance only.
+  if (path === '/api/favdebug') {
+    if (url.searchParams.get('key') !== env.MONITOR_KEY) return json({ error: 'nope' }, 403);
+    const op = url.searchParams.get('op') || 'load';
+    const uid = url.searchParams.get('uid') || env.OWNER_ID;
+    const out = await favDo(env, { op, uid: String(uid), id: Number(url.searchParams.get('id') || 0), list: [], item: null });
+    return json({ op, uid, out });
+  }
+
   if (path === '/api/favs') {
     const user = await apiUser(env, request);
     if (!user) return json({ error: 'unauthorized' }, 401);
-    let list = await favLoad(env, user.id);
-    if (list === null) {
-      list = await favMigrate(env, user.id);
-      if (list === null) return json({ items: [], unavailable: true });
+    let st = await favState(env, user.id);
+    let list = st.items;
+    if (st.state === 'unknown') {
+      const merged = await favTryMerge(env, user.id);
+      if (merged) list = merged; else return json({ items: list || [], unavailable: true });
     }
     // Entries saved while D1 was down carry only an id; fill them in from the
     // snapshot when it can answer, without a D1 read.
@@ -3769,17 +3782,81 @@ function recentMatches(q, ext, perPage) {
 // no join. The D1 table stays as the source for the one-time migration and as
 // a fallback when KV cannot be written.
 const FAV_PREFIX = 'fav:';
-async function favLoad(env, uid) {
+
+// Favourites live in a Durable Object (SQLite storage). KV and D1 both have a
+// daily budget that a busy day can exhaust, and the list must keep working
+// when that happens, so the DO is the primary store. While the old D1 copy
+// cannot be read (quota), the DO works in degraded mode: adds and removals are
+// recorded on their own, and the first successful D1 read merges the old list
+// in (union minus the removals) and switches the user to the normal path.
+function favStub(env) {
+  try { return env && env.FAV ? env.FAV.get(env.FAV.idFromName('favourites')) : null; } catch (e) { return null; }
+}
+async function favDo(env, body) {
+  const stub = favStub(env);
+  if (!stub) return null;
+  try {
+    const r = await stub.fetch('https://fav/op', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) { return null; }
+}
+async function favLoadKV(env, uid) {
   if (!env || !env.AUDIO_KV) return null;
   try {
     const v = await env.AUDIO_KV.get(FAV_PREFIX + uid, 'json');
     return Array.isArray(v) ? v : null;
   } catch (e) { return null; }
 }
-async function favSave(env, uid, list) {
+async function favSaveKV(env, uid, list) {
   if (!env || !env.AUDIO_KV) return false;
   try { await env.AUDIO_KV.put(FAV_PREFIX + uid, JSON.stringify(list.slice(0, 200))); return true; }
   catch (e) { return false; }
+}
+// {state:'ok', items:[...]} when the list is known, {state:'unknown'} when the
+// old copy could not be read at all.
+async function favState(env, uid) {
+  const d = await favDo(env, { op: 'load', uid: String(uid) });
+  if (d && d.migrated) return { state: 'ok', items: Array.isArray(d.items) ? d.items : [] };
+  const kv = await favLoadKV(env, uid);
+  if (kv !== null) {
+    if (d) await favDo(env, { op: 'save', uid: String(uid), list: kv });
+    return { state: 'ok', items: kv };
+  }
+  if (d) return { state: 'unknown', items: Array.isArray(d.items) ? d.items : [] };
+  return { state: 'unknown', items: [] };
+}
+async function favLoad(env, uid) {
+  const st = await favState(env, uid);
+  return st.state === 'ok' ? st.items : null;
+}
+async function favSave(env, uid, list) {
+  const r = await favDo(env, { op: 'save', uid: String(uid), list: (list || []).slice(0, 200) });
+  if (r && r.ok) return 'do';
+  if (await favSaveKV(env, uid, list)) return 'kv';
+  return null;
+}
+async function favAddOne(env, uid, item) {
+  const r = await favDo(env, { op: 'add', uid: String(uid), item });
+  return !!(r && r.ok);
+}
+async function favDelOne(env, uid, id) {
+  const r = await favDo(env, { op: 'del', uid: String(uid), id: Number(id) });
+  return !!(r && r.ok);
+}
+// Called when a read found the list unknown: try the old copy once, and if it
+// answers, merge it with what the DO already holds.
+async function favTryMerge(env, uid) {
+  let rows;
+  try {
+    rows = await env.DB.prepare(
+      'SELECT f.* FROM favorites v JOIN files f ON f.id = v.file_id WHERE v.user_id = ? ORDER BY v.created_at DESC LIMIT 200'
+    ).bind(uid).all();
+  } catch (e) { return null; }
+  const old = (rows.results || []).map(f => Object.assign(publicFile(f), { at: Date.now() }));
+  const r = await favDo(env, { op: 'merge', uid: String(uid), list: old });
+  if (!r || !r.ok) return null;
+  return Array.isArray(r.items) ? r.items : old;
 }
 async function favMigrate(env, uid) {
   // One read of the old table, then KV owns it. A D1 outage returns an empty
@@ -4704,3 +4781,102 @@ async function handleFetch(request, env, ctx) {
 }
 
 export { volInfo, volSort, smartQueries, stripLeadingBookWord, isBlockedQuery };
+
+// ============================================================================
+// Favourites store: one SQLite-backed Durable Object for all users.
+// Ops: load (has this user been migrated?), save (replace the whole list).
+// ============================================================================
+export class FavStore {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    const sql = state.storage.sql;
+    sql.exec('CREATE TABLE IF NOT EXISTS fav (uid TEXT NOT NULL, id INTEGER NOT NULL, payload TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, id))');
+    sql.exec('CREATE TABLE IF NOT EXISTS meta (uid TEXT PRIMARY KEY, migrated INTEGER NOT NULL)');
+    sql.exec('CREATE TABLE IF NOT EXISTS gone (uid TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (uid, id))');
+  }
+  async fetch(request) {
+    const b = await request.json().catch(() => ({}));
+    const uid = String(b.uid || '');
+    if (!uid) return new Response(JSON.stringify({ error: 'uid' }), { status: 400, headers: { 'content-type': 'application/json' } });
+    const sql = this.state.storage.sql;
+    if (b.op === 'load') {
+      const m = [...sql.exec('SELECT migrated FROM meta WHERE uid = ?', uid)];
+      const rows = [...sql.exec('SELECT payload FROM fav WHERE uid = ? ORDER BY at DESC LIMIT 200', uid)];
+      const itemsNow = rows.map(r => { try { return JSON.parse(r.payload); } catch (e) { return null; } }).filter(Boolean);
+      // Not migrated yet: still hand back what the degraded mode has stored,
+      // so taps made today show up immediately.
+      if (!m.length || Number(m[0].migrated) !== 1) return Response.json({ migrated: false, items: itemsNow });
+      return Response.json({ migrated: true, items: itemsNow });
+    }
+    if (b.op === 'save') {
+      const list = Array.isArray(b.list) ? b.list.slice(0, 200) : [];
+      sql.exec('DELETE FROM fav WHERE uid = ?', uid);
+      for (const it of list) {
+        if (!it || !it.id) continue;
+        sql.exec('INSERT OR REPLACE INTO fav (uid, id, payload, at) VALUES (?, ?, ?, ?)',
+          uid, Number(it.id), JSON.stringify(it), Number(it.at || Date.now()));
+      }
+      sql.exec('INSERT OR REPLACE INTO meta (uid, migrated) VALUES (?, 1)', uid);
+      sql.exec('DELETE FROM gone WHERE uid = ?', uid);
+      return Response.json({ ok: true, count: list.length });
+    }
+    if (b.op === 'add') {
+      const it = b.item || {};
+      if (!it.id) return Response.json({ error: 'item' }, { status: 400 });
+      sql.exec('INSERT OR REPLACE INTO fav (uid, id, payload, at) VALUES (?, ?, ?, ?)',
+        uid, Number(it.id), JSON.stringify(it), Number(it.at || Date.now()));
+      sql.exec('DELETE FROM gone WHERE uid = ? AND id = ?', uid, Number(it.id));
+      const m = [...sql.exec('SELECT migrated FROM meta WHERE uid = ?', uid)];
+      if (!m.length) sql.exec('INSERT INTO meta (uid, migrated) VALUES (?, 0)', uid);
+      return Response.json({ ok: true });
+    }
+    if (b.op === 'reset') {
+      sql.exec('DELETE FROM fav WHERE uid = ?', uid);
+      sql.exec('DELETE FROM gone WHERE uid = ?', uid);
+      sql.exec('DELETE FROM meta WHERE uid = ?', uid);
+      return Response.json({ ok: true });
+    }
+    if (b.op === 'forget') {
+      // test/cleanup only: drop the row and any tombstone, so a later merge
+      // still sees whatever the old copy holds for this id.
+      const id = Number(b.id || 0);
+      sql.exec('DELETE FROM fav WHERE uid = ? AND id = ?', uid, id);
+      sql.exec('DELETE FROM gone WHERE uid = ? AND id = ?', uid, id);
+      return Response.json({ ok: true });
+    }
+    if (b.op === 'del') {
+      const id = Number(b.id || 0);
+      sql.exec('DELETE FROM fav WHERE uid = ? AND id = ?', uid, id);
+      const m = [...sql.exec('SELECT migrated FROM meta WHERE uid = ?', uid)];
+      if (!m.length) sql.exec('INSERT INTO meta (uid, migrated) VALUES (?, 0)', uid);
+      const m2 = [...sql.exec('SELECT migrated FROM meta WHERE uid = ?', uid)];
+      if (m2.length && Number(m2[0].migrated) === 0) {
+        sql.exec('INSERT OR REPLACE INTO gone (uid, id) VALUES (?, ?)', uid, id);
+      }
+      return Response.json({ ok: true });
+    }
+    if (b.op === 'merge') {
+      const list = Array.isArray(b.list) ? b.list.slice(0, 200) : [];
+      const gone = new Set([...sql.exec('SELECT id FROM gone WHERE uid = ?', uid)].map(r => Number(r.id)));
+      const have = [...sql.exec('SELECT id, payload, at FROM fav WHERE uid = ?', uid)];
+      const map = new Map();
+      for (const it of list) { if (it && it.id && !gone.has(Number(it.id))) map.set(Number(it.id), it); }
+      for (const r of have) {
+        if (gone.has(Number(r.id))) continue;
+        let it = null; try { it = JSON.parse(r.payload); } catch (e) {}
+        if (it && it.id) map.set(Number(it.id), it);
+      }
+      const out = [...map.values()].sort((x, y) => Number(y.at || 0) - Number(x.at || 0)).slice(0, 200);
+      sql.exec('DELETE FROM fav WHERE uid = ?', uid);
+      for (const it of out) {
+        sql.exec('INSERT OR REPLACE INTO fav (uid, id, payload, at) VALUES (?, ?, ?, ?)',
+          uid, Number(it.id), JSON.stringify(it), Number(it.at || Date.now()));
+      }
+      sql.exec('INSERT OR REPLACE INTO meta (uid, migrated) VALUES (?, 1)', uid);
+      sql.exec('DELETE FROM gone WHERE uid = ?', uid);
+      return Response.json({ ok: true, items: out });
+    }
+    return new Response(JSON.stringify({ error: 'op' }), { status: 400, headers: { 'content-type': 'application/json' } });
+  }
+}

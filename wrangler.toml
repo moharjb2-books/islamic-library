@@ -27,3 +27,11 @@ SNAP_MAX_ID = "110868"
 
 [triggers]
 crons = ["* * * * *"]
+
+[[durable_objects.bindings]]
+name = "FAV"
+class_name = "FavStore"
+
+[[migrations]]
+tag = "v1-fav"
+new_sqlite_classes = ["FavStore"]
