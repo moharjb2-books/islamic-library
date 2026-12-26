@@ -461,13 +461,17 @@ window.download = function(id, direct) {
     // saves the file itself. Telegram caps bot downloads at 20 MB, so bigger
     // ones still go through the bot, which can send any size.
     const big = Number((f && f.size_bytes) || 0) > 19 * 1024 * 1024;
+    // Books that live in the storage channel have no Bot API file_id, so /d/<id>
+    // could only redirect to a t.me deep link (which opens another app). Those
+    // are delivered purely by the bot, inside this chat.
+    const storageBook = Number(id) >= 900000000 || (f && f.delivery === 'copy');
     // Two things at once, as the owner asked: the bot sends the same file into
     // the chat (so it stays in Telegram), and small files also stream to the
     // browser from /d/<id>. Over 19 MB the browser cannot stream it, so the bot
     // copy is the delivery.
     api('/api/send', { method: 'POST', data: { file_id: id } });
-    if (big) {
-      toast('الملف كبير — هيوصلك في المحادثة مع البوت');
+    if (big || storageBook) {
+      toast('هيوصلك الملف في المحادثة مع البوت');
     } else {
       const url = `${API}/d/${id}`;
       if (tg) tg.openLink(url); else window.open(url, '_blank');
@@ -938,7 +942,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226z</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226z2</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
