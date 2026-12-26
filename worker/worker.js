@@ -3559,6 +3559,14 @@ async function kvAudioIndex(env) {
   return (idx && Array.isArray(idx.books)) ? idx : null;
 }
 
+// The whole source-to-store mapping in one key, so a copy batch changes one
+// key instead of rewriting every chunk. Missing (a not-yet-updated catalog)
+// simply falls back to whatever the chunk itself carries.
+async function kvAudioMap(env) {
+  const m = await kvGet(env, 'audio:map');
+  return (m && typeof m === 'object') ? m : null;
+}
+
 async function kvAudioMeta(env, id) {
   const idx = await kvAudioIndex(env);
   if (!idx) return null;
@@ -3570,7 +3578,10 @@ async function kvAudioBook(env, id) {
   if (!meta) return null;
   const ch = await kvGet(env, 'audio:chunk:' + meta.chunk);
   const bk = (ch && Array.isArray(ch.books)) ? ch.books.find(b => Number(b.id) === Number(id)) : null;
-  return bk || Object.assign({ files: [] }, meta);
+  if (!bk) return Object.assign({ files: [] }, meta);
+  const map = await kvAudioMap(env);
+  if (map) for (const f of (bk.files || [])) { const st = map[String(f.id)]; if (st) f.store_msg = st; }
+  return bk;
 }
 
 async function kvAudioFile(env, fid) {
@@ -3581,7 +3592,10 @@ async function kvAudioFile(env, fid) {
   const b = (ch && Array.isArray(ch.books)) ? ch.books.find(x => Number(x.id) === Number(at[0])) : null;
   if (!b) return null;
   const f = (b.files || []).find(x => Number(x.id) === Number(fid));
-  return f ? Object.assign({ book_id: b.id }, f) : null;
+  if (!f) return null;
+  const map = await kvAudioMap(env);
+  const st = map && map[String(fid)];
+  return Object.assign({ book_id: b.id }, f, st ? { store_msg: st } : {});
 }
 
 function fmtDur(sec) {
@@ -4066,10 +4080,15 @@ async function handleFetch(request, env, ctx) {
       if (!b) return new Response('', { status: 404 });
       // The picture itself travels in the KV catalog: the channel scan read it
       // from the source post, so no Bot API file_id and no D1 row is needed.
-      if (b.cover_chunk !== undefined && b.cover_chunk !== null) {
+      let coverChunk = (b.cover_chunk !== undefined && b.cover_chunk !== null) ? b.cover_chunk : null;
+      if (coverChunk === null) {
+        const cmap = await kvGet(env, 'cover:map');
+        if (cmap && cmap[String(bid)] !== undefined) coverChunk = cmap[String(bid)];
+      }
+      if (coverChunk !== null) {
         const ckk = new Request('https://coverkv.internal/' + bid);
         try { const hit = await caches.default.match(ckk); if (hit) return hit; } catch (e) {}
-        const pack = await kvGet(env, 'cover:' + b.cover_chunk);
+        const pack = await kvGet(env, 'cover:' + coverChunk);
         const b64 = pack && pack[String(bid)];
         if (b64) {
           const bin = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
