@@ -166,6 +166,8 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .card .info { flex: 1; min-width: 0; }
 .card h3 { font-size: 16.5px; line-height: 1.45; margin-bottom: 3px; overflow-wrap: anywhere; word-break: break-word; }
 .card .fname { font-size: 12.5px; color: var(--ink); opacity: .75; overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; margin-bottom: 2px; max-width: 100%; }
+.aord { display: inline-block; min-width: 22px; text-align: center; font-size: 11.5px; font-weight: 700;
+  color: var(--muted); background: var(--panel2); border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: 2px; }
 .card .fsize { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
 .card .audiolabel { background: var(--brand); color: var(--on-brand); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
 .card .author { font-size: 12.5px; color: var(--muted); margin-bottom: 9px; }
@@ -557,8 +559,7 @@ function renderHistory() {
     return `<div class="card"><div class="info"><h3>${esc(title)}</h3>
       ${x.a ? `<div class="author">${esc(x.a)}</div>` : ''}
       <div class="author">${when}</div>
-      <button class="dl" onclick="download(${x.id}, true)">⬇ إعادة التحميل</button></div>
-      <div class="letter" style="background:var(--brand)">↓</div></div>`;
+      <div class="actions"><button class="dl" onclick="download(${x.id}, true)">إعادة التحميل</button></div></div></div>`;
   };
   app.innerHTML = headerHtml('تحميلاتي', 'الملفات التي حمّلتها مؤخرًا من المكتبة') +
     (h.length ? `<div class="list">${h.map(row).join('')}</div>`
@@ -661,15 +662,14 @@ function extCardHtml(e2) {
   return `<div class="card">
     <div class="info">
       <h3>${esc(e2.title)}</h3>
-      <div class="fname">${esc(EXT_SRC_LABEL[e2.src] || e2.src)}</div>
-      ${size ? `<div class="fsize">${esc(size)}</div>` : ''}
+      <div class="fname" dir="ltr">${esc(EXT_SRC_LABEL[e2.src] || e2.src)}</div>
       <div class="tags">
         <span class="tag ext">${esc(e2.kind || 'رابط')}</span>
-        ${size ? `<span class="tag size">${esc(size)}</span>` : ''}
+        ${size ? `<span class="tag size" dir="ltr">${esc(size)}</span>` : ''}
       </div>
-      ${url ? `<button class="dl" onclick="openExtLib(\'${url}\')">⬇ تحميل</button>` : ''}
+      ${url ? `<div class="actions"><button class="dl" onclick="openExtLib(\'${url}\')">تحميل</button></div>` : ''}
     </div>
-    <div class="letter" style="background:${colorFor(e2.title)}">${esc(letterFor(e2.title))}</div>
+    <div class="acover"><span class="acglyph">🌐</span></div>
   </div>`;
 }
 function extCardsHtml() {
@@ -835,13 +835,12 @@ function audioFileRow(f) {
   const meta = [f.performer ? '🎙 ' + f.performer : '', f.dur_text || '', f.size || ''].filter(Boolean).join(' · ');
   return `<div class="card afile">
     <div class="info">
-      <h3>${esc(main)}</h3>
+      <h3><span class="aord">${esc(String(f.ord + 1))}</span> ${esc(main)}</h3>
       ${sub ? `<div class="ab-desc">${esc(sub)}</div>` : ''}
       <div class="fname">${esc(meta)}</div>
       ${f.link ? `<button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>`
         : `<span class="dl pending">⏳ قيد التجهيز</span>`}
     </div>
-    <div class="letter num" style="background:${colorFor(f.title || main)}">${esc(String(f.ord + 1))}</div>
   </div>`;
 }
 
@@ -885,7 +884,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226p</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226r</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
