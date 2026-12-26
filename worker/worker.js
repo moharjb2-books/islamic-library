@@ -3146,9 +3146,23 @@ async function handleApi(env, request, path, ctx2) {
       try { row = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { row = null; }
     }
     if (!row) return json({ error: 'not_found' }, 404);
+    // A file already delivered to this chat is not sent again: a retry or a
+    // double tap would otherwise leave the same book in the chat twice.
+    const sentKey = `sent:${user.id}:${aid}`;
+    const prevSent = await kvGet(env, sentKey);
+    if (prevSent && prevSent.msg) {
+      return json({ ok: true, copied: true, already_sent: true, message_id: prevSent.msg, link: publicAudioFile(row).link });
+    }
     try {
       const r = await deliverAudio(env, settings, user.id, row);
-      return json({ ok: Boolean(r && r.ok), copied: Boolean(r && r.ok && r.result && r.result.audio), link: publicAudioFile(row).link });
+      const copied = Boolean(r && r.ok && r.delivered && r.delivered !== 'link');
+      if (copied && env.AUDIO_KV) {
+        const mid = (r.result && r.result.message_id) || 0;
+        const val = { msg: mid, at: Date.now() };
+        if (r.fileId) val.file_id = r.fileId;
+        try { await env.AUDIO_KV.put(sentKey, JSON.stringify(val), { expirationTtl: 604800 }); } catch (e) {}
+      }
+      return json({ ok: Boolean(r && r.ok), copied, how: (r && r.delivered) || '', link: publicAudioFile(row).link });
     } catch (e) { snapNote(); return json({ ok: false }); }
   }
 
@@ -3684,7 +3698,7 @@ async function deliverAudio(env, settings, chatId, file) {
       ? { chat_id: chatId, audio: file.file_id, caption: cap, duration: Number(file.dur) || 0,
           performer: String(file.performer || '').slice(0, 64), title: String(file.title || name).slice(0, 64), protect_content: protect }
       : { chat_id: chatId, document: file.file_id, caption: cap, protect_content: protect });
-    if (r && r.ok) return r;
+    if (r && r.ok) return { ok: true, delivered: 'file', result: r.result, fileId: isAudio ? (r.result && r.result.audio && r.result.audio.file_id) : (r.result && r.result.document && r.result.document.file_id) };
   }
   // 2) Not indexed yet: copy the message out of the storage channel, then out of
   //    the source channel. Both are server-side copies: nothing is downloaded.
@@ -3700,15 +3714,18 @@ async function deliverAudio(env, settings, chatId, file) {
         const id2 = r.result && r.result.message_id;
         if (id2) await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: id2, caption: fileCaption({ file_name: name, title: file.title, ext: file.ext }, env) });
       } catch (e) {}
-      return r;
+      const got = r.result || {};
+      const fid2 = (got.audio && got.audio.file_id) || (got.document && got.document.file_id) || '';
+      return { ok: true, delivered: 'copy', result: got, fileId: fid2 };
     }
     console.error('audio copy failed:', ch, mid, (r && r.description) || '');
   }
-  return tg(env, 'sendMessage', {
+  const linkRes = await tg(env, 'sendMessage', {
     chat_id: chatId,
     text: `🎧 ${name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_+/g, ' ')}\n📎 ${fmtSize(file.size_bytes)}\n\nالملف موجود في قناة الكتب الصوتية:`,
     reply_markup: { inline_keyboard: [[{ text: '⬇️ فتح الملف في القناة', url: file.link || ('https://t.me/' + (file.ch || AUDIO_CH) + '/' + file.msg) }]] },
   });
+  return { ok: Boolean(linkRes && linkRes.ok), delivered: 'link', result: linkRes && linkRes.result };
 }
 
 // ---------- crawler ingest ----------
