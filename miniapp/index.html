@@ -14,57 +14,52 @@
 @font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Bold.otf') format('opentype'); font-weight: 700; }
 
 :root {
-  /* ===== THEME: swap these six values to restyle the whole app =====
-     Approved default: deep red + gold on cream. Alt candidate: navy + gold. */
-  --brand: #1d2a4d;
-  --brand-dark: #131d38;
-  --accent: #c9a227;
+  /* ===== THEME: لوحة تبريز — قرمزي وزعفران ===== */
+  --brand: #AE1220;
+  --brand-dark: #8A0E19;
+  --accent: #A8710A;
   --gold: var(--accent);
-  --tag-bg: #f0ead2;
-  --tag-ink: #8a6b1f;
-  /* =============================================================== */
-  --cream: #f4eee1;
-  --card: #fffdf7;
-  --ink: #2b2620;
-  --muted: #8a7f6f;
-  --line: #e8e0cd;
-  --brand-ink: #1d2a4d;
-  --shadow: 0 1px 2px rgba(43, 38, 32, .06);
+  --tag-bg: #EFD6A6;
+  --tag-ink: #87580A;
+  --cream: #FBF3EA;
+  --card: #FFFFFF;
+  --ink: #1A0E0C;
+  --muted: #7C6058;
+  --line: #EBD6C2;
+  --brand-ink: #AE1220;
+  --shadow: 0 1px 2px rgba(26, 14, 12, .07);
 }
-/* Dark palette: same identity (navy + gold), lit for a dark surface. The
-   attribute wins; with no choice stored the system setting decides. */
 [data-theme="dark"] {
-  --brand: #26365e;
-  --brand-dark: #1a2544;
-  --accent: #d8b64a;
-  --tag-bg: #262c38;
-  --tag-ink: #e3c874;
-  --cream: #101319;
-  --card: #171b23;
-  --ink: #ece6d9;
-  --muted: #9aa1ae;
-  --line: #262c38;
-  --brand-ink: #a8bce8;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .35);
+  --brand: #7C0F18;
+  --brand-dark: #2A0C0F;
+  --accent: #E2A94A;
+  --tag-bg: #3C2A16;
+  --tag-ink: #EBB865;
+  --cream: #140B0B;
+  --card: #1E1213;
+  --ink: #F8EDE4;
+  --muted: #A38B82;
+  --line: #35211F;
+  --brand-ink: #EBB865;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --brand: #26365e;
-    --brand-dark: #1a2544;
-    --accent: #d8b64a;
-    --tag-bg: #262c38;
-    --tag-ink: #e3c874;
-    --cream: #101319;
-    --card: #171b23;
-    --ink: #ece6d9;
-    --muted: #9aa1ae;
-    --line: #262c38;
-    --brand-ink: #a8bce8;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .35);
+    --brand: #7C0F18;
+    --brand-dark: #2A0C0F;
+    --accent: #E2A94A;
+    --tag-bg: #3C2A16;
+    --tag-ink: #EBB865;
+    --cream: #140B0B;
+    --card: #1E1213;
+    --ink: #F8EDE4;
+    --muted: #A38B82;
+    --line: #35211F;
+    --brand-ink: #EBB865;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
   }
 }
-* { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { overflow-x: hidden; max-width: 100vw; }
+body { overflow-x: hidden; max-width: 100vw; }
 body {
   font-family: 'Thmanyah Sans', system-ui, sans-serif;
   background: var(--cream);
@@ -850,7 +845,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226i</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226j</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
