@@ -3150,8 +3150,8 @@ async function handleApi(env, request, path, ctx2) {
     // double tap would otherwise leave the same book in the chat twice.
     const sentKey = `sent:${user.id}:${aid}`;
     const prevSent = await kvGet(env, sentKey);
-    if (prevSent && prevSent.msg) {
-      return json({ ok: true, copied: true, already_sent: true, message_id: prevSent.msg, link: publicAudioFile(row).link });
+    if (prevSent && prevSent.at) {
+      return json({ ok: true, copied: true, already_sent: true, link: publicAudioFile(row).link });
     }
     try {
       const r = await deliverAudio(env, settings, user.id, row);
