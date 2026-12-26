@@ -1969,6 +1969,27 @@ function cardList(items, nameOf) {
   }
   return { rows, listText };
 }
+// The audiobooks list uses the same card pattern as the books search: same
+// label shape, same numbering when titles are long, same listText rules, same
+// paging and filter buttons. Only the action differs: a card opens the book.
+function cardListAudio(books) {
+  const meta = books.map(b => ({ b, t: String(b.title || '').replace(/\s+/g, ' ').trim() }));
+  const long = meta.some(m => m.t.length > 36);
+  const rows = meta.map((m, i) => {
+    const b = m.b;
+    const suffix = ` (صوتي ${b.size || fmtSize(b.size_bytes)})`;
+    const label = long ? `${i + 1}. ${m.t.slice(0, 70)}${suffix}` : `🎧 ${m.t.slice(0, 70)}${suffix}`;
+    return [{ text: label, callback_data: 'abk:' + b.id, style: 'primary', icon_custom_emoji_id: ICON.book }];
+  });
+  let listText = '';
+  if (long) {
+    listText = meta.map((m, i) => `${i + 1}. ${m.t.slice(0, 150)}`).join('\n\n');
+    if (listText.length > 3800) listText = meta.map((m, i) => `${i + 1}. ${m.t.slice(0, 80)}`).join('\n');
+    listText = listText.slice(0, 3900);
+  }
+  return { rows, listText };
+}
+
 // The owner's caption rule for every delivered file (19 Dec): the file name
 // with its extension, a blank line, then the bot username. Nothing else.
 function fileCaption(file, env) {
@@ -2399,16 +2420,18 @@ async function handleUpdate(env, update, ctx2) {
           await tg(env, 'sendMessage', { chat_id: chatId, text: `🎧 مفيش كتاب صوتي بالاسم «${text}».\nجرّب كلمة تانية أو اسم القارئ.` });
           return;
         }
-        const krows = rq.books.map(b => ([{
-          text: `🎧 ${String(b.title || '').replace(/\s+/g, ' ').slice(0, 58)}` + (b.files > 1 ? ` (${b.files} ملف)` : ''),
-          callback_data: 'abk:' + b.id,
-          style: 'primary',
-        }]));
-        krows.push([{ text: '🔍 بحث تاني', callback_data: 'abq' }]);
+        const acl = cardListAudio(rq.books);
+        const akb = acl.rows;
+        if (rq.hasMore) akb.push([{ text: '⬇️ عرض المزيد', callback_data: 'abs:8', style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+        akb.push([msg.chat.type === 'private'
+          ? { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }
+          : { text: '🔍 تصفية النتائج في صفحة البحث', url: `https://t.me/${env.BOT_USERNAME}?startapp`, style: 'success', icon_custom_emoji_id: ICON.search }]);
+        AUDIO_LAST.set(chatId, { q: text, at: Date.now() });
         await tg(env, 'sendMessage', {
           chat_id: chatId,
-          text: `🎧 نتائج الصوتيات لـ «${text}»${rq.total ? ` (${rq.total})` : ''}:`,
-          reply_markup: { inline_keyboard: krows },
+          message_thread_id: msg.__threadId,
+          text: acl.listText || '📚',
+          reply_markup: { inline_keyboard: akb },
         });
         return;
       }
@@ -2564,6 +2587,24 @@ async function handleUpdate(env, update, ctx2) {
         chat_id: chatId,
         text: '🔍 اكتب اسم الكتاب الصوتي أو اسم القارئ، وأنا أدوّر لك في الصوتيات بس.',
       });
+      return;
+    }
+
+    // ---------- audiobooks: paging a search result ----------
+    if (data.startsWith('abs:')) {
+      const aoff = Math.max(0, parseInt(data.slice(4), 10) || 0);
+      const last = AUDIO_LAST.get(chatId);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      if (!last || Date.now() - last.at > 900000) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🔍 اكتب اسم الكتاب الصوتي أو القارئ من جديد.' });
+        AUDIO_WAIT.set(chatId, { at: Date.now() });
+        return;
+      }
+      const rq = await audioSearchBooks(env, last.q, aoff, 8).catch(() => ({ books: [], hasMore: false }));
+      const acl = cardListAudio(rq.books);
+      const akb = acl.rows;
+      if (rq.hasMore) akb.push([{ text: '⬇️ عرض المزيد', callback_data: 'abs:' + (aoff + 8), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+      await tg(env, 'sendMessage', { chat_id: chatId, text: acl.listText || '📚', reply_markup: akb.length ? { inline_keyboard: akb } : undefined });
       return;
     }
 
@@ -3970,6 +4011,7 @@ async function audioSearchBooks(env, q, off, limit) {
   return { books: page, hasMore: all.length > off + limit, total: all.length };
 }
 const AUDIO_WAIT = new Map();   // chatId -> {at} while the bot waits for a search term
+const AUDIO_LAST = new Map();   // chatId -> {q} the last audiobook search, for paging
 
 async function audioBookList(env, q, off, limit) {
   const rows = q
