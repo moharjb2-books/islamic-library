@@ -3223,6 +3223,11 @@ async function handleApi(env, request, path, ctx2) {
     const off = Math.max(0, parseInt(url.searchParams.get('off') || '0', 10) || 0);
     const limit = Math.min(60, Math.max(1, parseInt(url.searchParams.get('limit') || '24', 10) || 24));
     const kvIdx = await kvAudioIndex(env);
+    const extraBooks = (EXTRA_BOOKS || []).map(b => {
+      const c = Object.assign({}, b);
+      delete c.files;   // the list carries counts only; the book page carries the files
+      return Object.assign(c, { cover: '/cover/' + b.id });
+    });
     // Books the owner added from the bot live only in D1 (ch='owner'): the KV
     // index is a snapshot and cannot be rewritten inside the daily write
     // budget. One tiny bounded read keeps them visible in the app.
@@ -3238,17 +3243,17 @@ async function handleApi(env, request, path, ctx2) {
         const hit = (b) => String(b.title || '').includes(tq) || String(b.author || '').includes(tq) || String(b.title || '').includes(nq);
         list = list.filter(hit);
         ownerBooks = ownerBooks.filter(hit);
-        const all = sortAudioBooks(ownerBooks.concat(list));
+        const all = sortAudioBooks(extraBooks.concat(ownerBooks).concat(list));
         const page = all.slice(off, off + limit + 1);
         return json({ books: page.slice(0, limit).map(b => Object.assign({}, b, { cover: audioCoverUrl(b) })), hasMore: page.length > limit, total: null });
       }
-      const all = sortAudioBooks(ownerBooks.concat(list));
+      const all = sortAudioBooks(extraBooks.concat(ownerBooks).concat(list));
       const page = all.slice(off, off + limit + 1);
-      return json({ books: page.slice(0, limit).map(b => Object.assign({}, b, { cover: audioCoverUrl(b) })), hasMore: page.length > limit, total: (kvIdx.total || list.length) + ownerBooks.length });
+      return json({ books: page.slice(0, limit).map(b => Object.assign({}, b, { cover: audioCoverUrl(b) })), hasMore: page.length > limit, total: (kvIdx.total || list.length) + ownerBooks.length + extraBooks.length });
     }
     try {
       const { books, hasMore } = await audioBookList(env, q, off, limit);
-      const sorted = sortAudioBooks(books);
+      const sorted = sortAudioBooks(extraBooks.concat(books));
       return json({ books: sorted.map(b => Object.assign({}, b, { cover: b.cover || audioCoverUrl(b) })), hasMore, total: q ? null : await audioCount(env) });
     } catch (e) { snapNote(); return json({ books: [], hasMore: false, total: 0, error: 'db' }); }
   }
@@ -3256,6 +3261,8 @@ async function handleApi(env, request, path, ctx2) {
   if (path === '/api/audio/book') {
     const bid = parseInt(url.searchParams.get('id') || '0', 10);
     if (!bid) return json({ error: 'bad id' }, 400);
+    const xb = extraBook(bid);
+    if (xb) return json({ book: Object.assign(publicAudioBook(xb), { cover: '/cover/' + xb.id }), files: (xb.files || []).map(publicAudioFile) });
     const kb = await kvAudioBook(env, bid);
     if (kb) return json({ book: publicAudioBook(kb), files: (kb.files || []).map(publicAudioFile) });
     // A book the owner added from the bot is D1-only.
@@ -3286,6 +3293,20 @@ async function handleApi(env, request, path, ctx2) {
     if (!aid) return json({ error: 'bad file_id' }, 400);
     if (await bumpCounter('audiosend', user.id, 30)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
+    }
+    // A bundled book (audio_extra.js) is delivered like any other: a server-side
+    // copy out of the storage channel.
+    const xf = extraFile(aid);
+    if (xf) {
+      if (await bumpCounter('audiosend', user.id, 30)) {
+        return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
+      }
+      const rowX = Object.assign({}, xf.file, { ch: xf.file.ch || 'zad_audiobooks', msg: xf.file.store_msg });
+      try {
+        const r = await deliverAudio(env, settings, user.id, rowX);
+        const copied = Boolean(r && r.ok && r.delivered && r.delivered !== 'link');
+        return json({ ok: Boolean(r && r.ok), copied, how: (r && r.delivered) || '', link: publicAudioFile(rowX).link });
+      } catch (e) { return json({ ok: false }); }
     }
     let row = await kvAudioFile(env, aid);
     if (!row && !(await kvAudioIndex(env))) {
@@ -3794,6 +3815,7 @@ import RECENT_FILES, { NEW_BASE } from './books_new.js';
 import COVERS_EXTRA from './covers_extra.js';
 import COVERS_AUTO from './covers_auto.js';
 import MUTOON_ORDER from './mutoon_order.js';
+import EXTRA_BOOKS, { EXTRA_COVER } from './audio_extra.js';
 const AUDIO_CH = 'SoundBooks1';
 // The private channel every library PDF is copied into (Ali's account owns it,
 // the bot and all three accounts are admins).
@@ -3945,6 +3967,19 @@ function generatedCover(b) {
     + (author ? `<text x="300" y="${authorY}" text-anchor="middle" fill="#d9c9a3" font-size="26" font-family="sans-serif" direction="rtl">${esc(author)}</text>` : '')
     + `</svg>`;
   return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
+}
+
+// Books bundled in audio_extra.js: uploaded to the storage channel, served from
+// the bundle so they need no KV or D1 write to appear.
+function extraBook(id) {
+  return (EXTRA_BOOKS || []).find(b => Number(b.id) === Number(id)) || null;
+}
+function extraFile(id) {
+  for (const b of (EXTRA_BOOKS || [])) {
+    const f = (b.files || []).find(x => Number(x.id) === Number(id));
+    if (f) return { book: b, file: f };
+  }
+  return null;
 }
 
 function publicAudioBook(b) {
@@ -4513,9 +4548,18 @@ async function handleFetch(request, env, ctx) {
         // Books added from the bot live in D1 only.
         try { b = await env.DB.prepare('SELECT id, title, author, cover_file_id, cover_url FROM audio_books WHERE id = ? AND ch = \'owner\'').bind(bid).first(); } catch (e) { b = null; }
       }
+      const xbCover = extraBook(bid);
+      if (!b && xbCover && EXTRA_COVER) {
+        const bin = Uint8Array.from(atob(EXTRA_COVER), ch => ch.charCodeAt(0));
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+      }
       if (!b) return new Response('', { status: 404 });
       // The picture itself travels in the KV catalog: the channel scan read it
       // from the source post, so no Bot API file_id and no D1 row is needed.
+      if (extraBook(bid) && EXTRA_COVER) {
+        const bin = Uint8Array.from(atob(EXTRA_COVER), ch => ch.charCodeAt(0));
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+      }
       const autoCover = COVERS_AUTO[String(bid)];
       if (autoCover) {
         const bin = Uint8Array.from(atob(autoCover), ch => ch.charCodeAt(0));
