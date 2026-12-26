@@ -3630,7 +3630,7 @@ async function kvAudioIndex(env) {
 async function kvAudioMap(env) {
   // Bundle first: the map is final once the copy is done, and a deploy is not
   // quota-limited, so the links never depend on D1 or KV being writable.
-  if (BUNDLED_AUDIO_MAP && BUNDLED_AUDIO_MAP['1'] !== undefined) return BUNDLED_AUDIO_MAP;
+  if (BUNDLED_AUDIO_MAP && Object.keys(BUNDLED_AUDIO_MAP).length > 0) return BUNDLED_AUDIO_MAP;
   const m = await kvGet(env, 'audio:map');
   return (m && typeof m === 'object') ? m : null;
 }
