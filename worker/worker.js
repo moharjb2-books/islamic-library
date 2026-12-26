@@ -3196,9 +3196,10 @@ async function handleApi(env, request, path, ctx2) {
       // A file that only exists as a channel post. The bot can copy it only if
       // it is a member of that channel; when it is not, the post link is what
       // the user can still open.
-      const link = 'https://t.me/' + fresh.channel + '/' + fresh.msg;
+      const link = fresh.stored ? '' : 'https://t.me/' + fresh.channel + '/' + fresh.msg;
+      const fromChat = String(fresh.channel).startsWith('-') ? fresh.channel : '@' + fresh.channel;
       try {
-        const r = await tg(env, 'copyMessage', { chat_id: user.id, from_chat_id: '@' + fresh.channel, message_id: fresh.msg });
+        const r = await tg(env, 'copyMessage', { chat_id: user.id, from_chat_id: fromChat, message_id: fresh.msg });
         if (r && r.ok) return json({ ok: true, copied: true, link });
         return json({ ok: false, copied: false, link, message: 'الملف في قناته الأصلية — افتحه من الرابط.' });
       } catch (e) { return json({ ok: false, copied: false, link }); }
@@ -3549,7 +3550,7 @@ function recentFile(i) {
   return {
     id: NEW_BASE + i, title: r.t, file_name: r.f || r.t, author: '', ext: r.e,
     is_audio: isAudioExt(r.e), size_bytes: r.s, size: fmtSize(r.s),
-    channel: r.c, link: 'https://t.me/' + r.c + '/' + r.m, deliverable: true, bot: null,
+    channel: r.c, link: r.st ? '' : 'https://t.me/' + r.c + '/' + r.m, deliverable: true, delivery: 'copy', bot: null,
   };
 }
 
@@ -3557,7 +3558,10 @@ function recentById(id) {
   const i = Number(id) - NEW_BASE;
   if (!(i >= 0 && i < RECENT_FILES.length)) return null;
   const r = RECENT_FILES[i];
-  return r ? { id: Number(id), channel: r.c, msg: r.m, title: r.t, file_name: r.f, ext: r.e, size_bytes: r.s } : null;
+  if (!r) return null;
+  // A copied book lives in our own storage channel: the bot can serve it by id.
+  if (r.st) return { id: Number(id), channel: '-100' + r.sc, msg: r.st, title: r.t, file_name: r.f, ext: r.e, size_bytes: r.s, stored: true };
+  return { id: Number(id), channel: r.c, msg: r.m, title: r.t, file_name: r.f, ext: r.e, size_bytes: r.s };
 }
 
 function recentMatches(q, ext, perPage) {
