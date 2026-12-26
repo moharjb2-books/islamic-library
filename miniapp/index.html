@@ -404,6 +404,37 @@ function colorFor(title) {
 }
 
 const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg>';
+// A cover for a file that has no artwork of its own: drawn in the page from the
+// title, so a card never shows an empty box even when the server has no picture.
+function coverSvg(title, id) {
+  const pal = [['#7E0B16','#C0142A'],['#2F1B12','#7A3B1E'],['#0F3D3A','#1F6F63'],['#2A1A3E','#5B3A78'],['#3A2A12','#8A6516'],['#12233A','#2A4C74']];
+  const c = pal[Math.abs(Number(id) || 0) % pal.length];
+  const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+  const words = t.split(' ').filter(Boolean);
+  const lines = []; let line = '';
+  for (const w of words) {
+    if ((line + ' ' + w).trim().length > 12 && line) { lines.push(line.trim()); line = w; } else line += ' ' + w;
+  }
+  if (line.trim()) lines.push(line.trim());
+  const shown = lines.slice(0, 5);
+  const lh = 30; const y0 = 150 - ((shown.length - 1) * lh) / 2;
+  const esc2 = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const txt = shown.map((l, i) => `<text x="100" y="${y0 + i * lh}" text-anchor="middle" fill="#FFF6EC" font-size="21" font-weight="bold" font-family="serif" direction="rtl">${esc2(l)}</text>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300" viewBox="0 0 200 300">`
+    + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient></defs>`
+    + `<rect width="200" height="300" fill="url(#g)"/>`
+    + `<rect x="9" y="9" width="182" height="282" rx="5" fill="none" stroke="#E2A94A" stroke-opacity="0.75" stroke-width="1.5"/>`
+    + `<line x1="75" y1="${y0 - 32}" x2="125" y2="${y0 - 32}" stroke="#E2A94A" stroke-width="1.5"/>`
+    + txt + `</svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+window.coverFallback = function(img) {
+  const t = img.getAttribute('data-t') || '';
+  const id = Number(img.getAttribute('data-id') || 0);
+  img.onerror = null;
+  img.src = coverSvg(t, id);
+};
+
 function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
@@ -419,7 +450,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc"><img src="${API}/cover/${f.id}" alt="" loading="lazy" onerror="this.remove()"></div>
+    <div class="acover bc"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -900,7 +931,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226y</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226z</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
