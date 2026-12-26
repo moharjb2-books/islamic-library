@@ -3595,6 +3595,7 @@ function publicFile(f) {
 // administrator), so the user gets the full file whatever its size.
 import BUNDLED_AUDIO_MAP from './audio_map.js';
 import RECENT_FILES, { NEW_BASE } from './books_new.js';
+import COVERS_EXTRA from './covers_extra.js';
 const AUDIO_CH = 'SoundBooks1';
 let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
@@ -4147,6 +4148,11 @@ async function handleFetch(request, env, ctx) {
       if (!b) return new Response('', { status: 404 });
       // The picture itself travels in the KV catalog: the channel scan read it
       // from the source post, so no Bot API file_id and no D1 row is needed.
+      const bundledCover = COVERS_EXTRA[String(bid)];
+      if (bundledCover) {
+        const bin = Uint8Array.from(atob(bundledCover), ch => ch.charCodeAt(0));
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+      }
       let coverChunk = (b.cover_chunk !== undefined && b.cover_chunk !== null) ? b.cover_chunk : null;
       if (coverChunk === null) {
         const cmap = await kvGet(env, 'cover:map');
