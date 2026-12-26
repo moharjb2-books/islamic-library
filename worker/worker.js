@@ -3227,31 +3227,61 @@ async function handleApi(env, request, path, ctx2) {
     if (!user) return json({ error: 'unauthorized' }, 401);
     const fid = parseInt(body.file_id, 10);
     if (!fid) return json({ error: 'bad file_id' }, 400);
-    // Every favorite is a D1 write: an unthrottled loop could eat the whole
-    // daily write budget and stop the crawler and the control panel.
     if (await bumpCounter('fav', user.id, 60)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
     }
+    let list = await favLoad(env, user.id);
+    let ready = true;
+    if (list === null) {
+      list = await favMigrate(env, user.id);
+      if (list === null) { ready = false; list = []; }
+    }
+    if (!ready) {
+      // The old list could not be read (D1 quota). Writing now would save a
+      // short list over the real one and lose the books he saved before.
+      return json({ error: 'storage_busy', message: 'الحفظ متعطل مؤقتًا لحد ما الحد اليومي يرجع. جرّب بعد ٢:٠٠ صباحًا.' }, 503);
+    }
+    if (body.on) {
+      if (!list.some(x => x && x.id === fid)) {
+        let obj = null;
+        try { const row = await getFileById(env, fid); if (row) obj = publicFile(row); } catch (e) { obj = null; }
+        if (!obj) obj = { id: fid };
+        obj.at = Date.now();
+        list.unshift(obj);
+      }
+    } else {
+      list = list.filter(x => !x || x.id !== fid);
+    }
+    if (await favSave(env, user.id, list)) return json({ ok: true, count: list.length, storage: 'kv' });
+    // KV refused (quota or outage): keep the old path working instead of losing the tap.
     try {
       if (body.on) {
         await env.DB.prepare('INSERT OR IGNORE INTO favorites(user_id, file_id) VALUES(?,?)').bind(user.id, fid).run();
       } else {
         await env.DB.prepare('DELETE FROM favorites WHERE user_id = ? AND file_id = ?').bind(user.id, fid).run();
       }
-      return json({ ok: true });
+      return json({ ok: true, storage: 'd1' });
     } catch (e) { snapNote(); return dbDown(); }
   }
 
   if (path === '/api/favs') {
     const user = await apiUser(env, request);
     if (!user) return json({ error: 'unauthorized' }, 401);
-    try {
-      const rows = await env.DB.prepare(
-        `SELECT f.* FROM favorites v JOIN files f ON f.id = v.file_id
-         WHERE v.user_id = ? ORDER BY v.created_at DESC LIMIT 50`
-      ).bind(user.id).all();
-      return json({ items: (rows.results || []).map(publicFile) });
-    } catch (e) { snapNote(); return json({ items: [] }); }
+    let list = await favLoad(env, user.id);
+    if (list === null) {
+      list = await favMigrate(env, user.id);
+      if (list === null) return json({ items: [], unavailable: true });
+    }
+    // Entries saved while D1 was down carry only an id; fill them in from the
+    // snapshot when it can answer, without a D1 read.
+    let filled = false;
+    for (const it of list) {
+      if (it && it.id && !it.title) {
+        try { const row = await getFileById(env, it.id); if (row) { Object.assign(it, publicFile(row), { at: it.at }); filled = true; } } catch (e) {}
+      }
+    }
+    if (filled) { try { await favSave(env, user.id, list); } catch (e) {} }
+    return json({ items: list.filter(Boolean) });
   }
 
   // ---- admin ----
@@ -3577,6 +3607,38 @@ function recentMatches(q, ext, perPage) {
   return out;
 }
 
+// ---------- favourites (KV-first) ----------
+// D1 row reads are a hard daily budget; favourites are per-user, small and
+// read on every app open, so they live in KV and are served without touching
+// D1 at all. Each entry keeps the whole public file object, so listing needs
+// no join. The D1 table stays as the source for the one-time migration and as
+// a fallback when KV cannot be written.
+const FAV_PREFIX = 'fav:';
+async function favLoad(env, uid) {
+  if (!env || !env.AUDIO_KV) return null;
+  try {
+    const v = await env.AUDIO_KV.get(FAV_PREFIX + uid, 'json');
+    return Array.isArray(v) ? v : null;
+  } catch (e) { return null; }
+}
+async function favSave(env, uid, list) {
+  if (!env || !env.AUDIO_KV) return false;
+  try { await env.AUDIO_KV.put(FAV_PREFIX + uid, JSON.stringify(list.slice(0, 200))); return true; }
+  catch (e) { return false; }
+}
+async function favMigrate(env, uid) {
+  // One read of the old table, then KV owns it. A D1 outage returns an empty
+  // list but is never written back as "no favourites": only a successful read
+  // is persisted, so saved books cannot be wiped by a quota error.
+  try {
+    const rows = await env.DB.prepare(
+      'SELECT f.* FROM favorites v JOIN files f ON f.id = v.file_id WHERE v.user_id = ? ORDER BY v.created_at DESC LIMIT 200'
+    ).bind(uid).all();
+    const list = (rows.results || []).map(f => Object.assign(publicFile(f), { at: Date.now() }));
+    await favSave(env, uid, list);
+    return list;
+  } catch (e) { return null; }
+}
 function publicFile(f) {
   return {
     id: f.id, title: f.title, file_name: f.file_name || f.title, author: f.author, ext: f.ext, is_audio: isAudioExt(f.ext),
