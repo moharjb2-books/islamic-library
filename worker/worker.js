@@ -3521,7 +3521,9 @@ const AUDIO_CH = 'SoundBooks1';
 let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
 function audioCoverUrl(b) {
-  return (b && (b.cover_file_id || b.cover_url)) ? '/cover/' + b.id : '';
+  if (!b) return '';
+  const inKv = b.cover_chunk !== undefined && b.cover_chunk !== null;
+  return (b.cover_file_id || b.cover_url || inKv) ? '/cover/' + b.id : '';
 }
 
 // ---------- the audio catalog as read from KV ----------
@@ -4045,6 +4047,26 @@ async function handleFetch(request, env, ctx) {
         try { b = await env.DB.prepare('SELECT id, cover_file_id, cover_url FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; }
       }
       if (!b) return new Response('', { status: 404 });
+      // The picture itself travels in the KV catalog: the channel scan read it
+      // from the source post, so no Bot API file_id and no D1 row is needed.
+      if (b.cover_chunk !== undefined && b.cover_chunk !== null) {
+        const ckk = new Request('https://coverkv.internal/' + bid);
+        try { const hit = await caches.default.match(ckk); if (hit) return hit; } catch (e) {}
+        const pack = await kvGet(env, 'cover:' + b.cover_chunk);
+        const b64 = pack && pack[String(bid)];
+        if (b64) {
+          const bin = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+          const res = new Response(bin, {
+            headers: {
+              'content-type': 'image/jpeg',
+              'cache-control': 'public, max-age=604800, immutable',
+              'x-robots-tag': 'noindex',
+            },
+          });
+          try { ctx.waitUntil(caches.default.put(ckk, res.clone())); } catch (e) {}
+          return res;
+        }
+      }
       if (b.cover_url) return Response.redirect(b.cover_url, 302);
       if (!b.cover_file_id) return new Response('', { status: 404 });
       const ck = new Request('https://covercache.internal/' + encodeURIComponent(b.cover_file_id));
