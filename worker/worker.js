@@ -3059,7 +3059,14 @@ async function handleApi(env, request, path, ctx2) {
     const { items, hasMore } = sr;
     // "Latest additions" is a date list: never re-order it by channel, or a book
     // from any other source lands below the main channel's whole shelf.
-    const local = polishLocal(items, env.MAIN_CHANNEL, sr.fuzzy || !q).filter(f => !garbledTitle(f.title));
+    let local = polishLocal(items, env.MAIN_CHANNEL, sr.fuzzy || !q).filter(f => !garbledTitle(f.title));
+    // Newest first from the bundle, so an addition from this morning is visible
+    // even while the snapshot and D1 are both stale.
+    if (off === 0) {
+      const seen = new Set(local.map(f => f.id));
+      const fresh = recentMatches(q, ext, perPage).filter(f => !seen.has(f.id));
+      if (fresh.length) local = fresh.concat(local).slice(0, Math.max(perPage, fresh.length));
+    }
     if (q) {
       const u = await apiUser(env, request).catch(() => null);
       defer(ctx2, logSearch(env, u && u.id ? u.id : 0, usedQ, local.length));
@@ -3083,6 +3090,11 @@ async function handleApi(env, request, path, ctx2) {
 
   // One file by id: the app's download history stores ids, so it resolves the
   // real title/author here instead of showing "ملف #<id>".
+  if (path === '/api/file' && Number(url.searchParams.get('id')) >= NEW_BASE) {
+    const fresh = recentById(Number(url.searchParams.get('id')));
+    if (fresh) return json({ item: publicFile(fresh) });
+  }
+
   if (path === '/api/file') {
     const fid = parseInt(url.searchParams.get('id') || '0', 10);
     if (!fid) return json({ error: 'bad id' }, 400);
@@ -3179,6 +3191,14 @@ async function handleApi(env, request, path, ctx2) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
     }
     let row = null;
+    const fresh = fid >= NEW_BASE ? recentById(fid) : null;
+    if (fresh) {
+      // A file that only exists as a channel post: copy it into the chat.
+      try {
+        const r = await tg(env, 'copyMessage', { chat_id: user.id, from_chat_id: '@' + fresh.channel, message_id: fresh.msg });
+        return json({ ok: Boolean(r && r.ok), copied: Boolean(r && r.ok) });
+      } catch (e) { return json({ ok: false }); }
+    }
     try { row = await getFileById(env, fid); } catch (e) { row = null; }
     if (!row) return json({ error: 'not_found' }, 404);
     try {
@@ -3515,6 +3535,40 @@ async function handleApi(env, request, path, ctx2) {
   return json({ error: 'not found' }, 404);
 }
 
+
+// Files posted in the source channels after the static snapshot was built.
+// They travel in the bundle because the snapshot on Pages is frozen and reading
+// them back out of D1 spends a daily row budget that can already be gone.
+function recentFile(i) {
+  const r = RECENT_FILES[i];
+  if (!r) return null;
+  return {
+    id: NEW_BASE + i, title: r.t, file_name: r.f || r.t, author: '', ext: r.e,
+    is_audio: isAudioExt(r.e), size_bytes: r.s, size: fmtSize(r.s),
+    channel: r.c, link: 'https://t.me/' + r.c + '/' + r.m, deliverable: true, bot: null,
+  };
+}
+
+function recentById(id) {
+  const i = Number(id) - NEW_BASE;
+  if (!(i >= 0 && i < RECENT_FILES.length)) return null;
+  const r = RECENT_FILES[i];
+  return r ? { id: Number(id), channel: r.c, msg: r.m, title: r.t, file_name: r.f, ext: r.e, size_bytes: r.s } : null;
+}
+
+function recentMatches(q, ext, perPage) {
+  const out = [];
+  const nq = q ? norm(q) : '';
+  for (let i = 0; i < RECENT_FILES.length && out.length < perPage; i++) {
+    const r = RECENT_FILES[i];
+    if (ext && ext !== 'all' && ext !== 'audio' && r.e !== ext) continue;
+    if (ext === 'audio' && !isAudioExt(r.e)) continue;
+    if (nq && !norm(r.t).includes(nq)) continue;
+    out.push(recentFile(i));
+  }
+  return out;
+}
+
 function publicFile(f) {
   return {
     id: f.id, title: f.title, file_name: f.file_name || f.title, author: f.author, ext: f.ext, is_audio: isAudioExt(f.ext),
@@ -3532,6 +3586,7 @@ function publicFile(f) {
 // message id, and the bot copies the message from the channel (where it is an
 // administrator), so the user gets the full file whatever its size.
 import BUNDLED_AUDIO_MAP from './audio_map.js';
+import RECENT_FILES, { NEW_BASE } from './books_new.js';
 const AUDIO_CH = 'SoundBooks1';
 let STORE_CH = '';   // set from settings.audio_store_channel at request time
 
