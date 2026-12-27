@@ -290,12 +290,17 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .acover.big { width: 112px; height: 150px; font-size: 40px; border-radius: 14px; }
 .acover.bc { width: 76px; height: 102px; border-radius: 8px; cursor: zoom-in; }
-/* معاينة عائمة كبيرة عند الحوم على الغلاف (ديسكتوب فقط) */
-.cvp { position: absolute; z-index: 60; width: 200px; padding: 5px; border-radius: 12px;
-  background: var(--card); border: 1px solid var(--line); box-shadow: 0 18px 44px rgba(0,0,0,.35);
-  display: none; pointer-events: none; box-sizing: border-box; }
-.cvp.on { display: block; }
-.cvp img { width: 100%; height: 100%; object-fit: contain; border-radius: 8px; display: block; }
+/* الحوم على الغلاف: يكبر في مكانه ويظهر كامل من غير قص، والباقي مايتحركش */
+.acover.bc { transform-origin: center center; transition: transform .18s ease, box-shadow .18s ease; will-change: transform; }
+.card:hover .acover.bc {
+  transform: scale(1.2); z-index: 6; box-shadow: 0 10px 26px rgba(0,0,0,.28);
+  border-color: var(--accent, #AE1220);
+}
+.card:hover .acover.bc img { object-fit: contain; background: var(--panel2); }
+@media (hover: none) {
+  .card:hover .acover.bc { transform: none; box-shadow: none; border-color: var(--line); }
+  .card:hover .acover.bc img { object-fit: cover; }
+}
 /* معاينة الشاشة الكاملة (lightbox) عند الضغط على الغلاف */
 .lb { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.88);
   display: none; align-items: center; justify-content: center; padding: 18px; }
@@ -445,44 +450,7 @@ function coverSvg(title, id) {
 }
 // الغلاف: الحوم بيعرض معاينة عائمة كبيرة (ديسكتوب)، والضغط بيفتح معاينة كاملة.
 // الضغط على الغلاف لا يحمّل ولا يفتح البوت إطلاقًا — التحميل من زرار «تحميل» بس.
-let cvpEl = null;
-function ensureCvp() {
-  if (!cvpEl) { cvpEl = document.createElement('div'); cvpEl.className = 'cvp'; cvpEl.innerHTML = '<img alt="">'; document.body.appendChild(cvpEl); }
-  return cvpEl;
-}
-function hideCvp() { if (cvpEl) cvpEl.classList.remove('on'); }
-document.addEventListener('mouseover', function(e) {
-  const cov = e.target.closest && e.target.closest('.acover.bc');
-  if (!cov || window.matchMedia('(hover: none)').matches) return;
-  const card = cov.closest('.card'); if (!card) return;
-  const src = cov.querySelector('img'); if (!src) return;
-  // شاشة ضيقة: مفيش معاينة هوفر، الضغط بيفتح الـlightbox
-  if (window.innerWidth < 900) { hideCvp(); return; }
-  const p = ensureCvp();
-  p.querySelector('img').src = src.src;
-  const cr = cov.getBoundingClientRect();
-  const kr = card.getBoundingClientRect();
-  const btns = card.querySelector('.actions');
-  const limitTop = btns ? btns.getBoundingClientRect().top : kr.bottom;
-  const W = 200;
-  // تثبيت جنب الغلاف الصغير (على شماله في RTL) جوه حدود الكارت نفسه
-  let left = cr.left - W - 8;
-  if (left < kr.left + 4) left = Math.min(cr.right + 8, window.innerWidth - W - 8);
-  if (left < 4) left = 4;
-  const top = Math.max(kr.top + 4, cr.top);
-  const availH = Math.min(280, limitTop - top - 8);
-  if (availH < 140) { hideCvp(); return; }   // مفيش مساحة آمنة من غير ما نغطي الأزرار
-  p.style.width = W + 'px';
-  p.style.height = Math.round(availH) + 'px';
-  p.style.left = left + 'px';
-  p.style.top = (top + window.scrollY) + 'px';
-  p.classList.add('on');
-});
-document.addEventListener('mouseout', function(e) {
-  const cov = e.target.closest && e.target.closest('.acover.bc');
-  if (cov && !cov.contains(e.relatedTarget)) hideCvp();
-});
-window.addEventListener('scroll', hideCvp, { passive: true });
+function hideCvp() {}
 let lbEl = null;
 function ensureLb() {
   if (!lbEl) {
@@ -1025,7 +993,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227d</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227e</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
