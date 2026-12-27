@@ -961,7 +961,7 @@ function cleanTitleText(t) {
 function audioTitle(t) {
   // عنوان صوتي نظيف: شيل # و _ و«بصوت: ...» واسم القارئ بعد الشرطة
   let raw = cleanTitleText(t) || '';
-  raw = raw.replace(/\s*[-–—]\s*بصوت.*$/, '').replace(/\s*بصوت\s*:.*$/, '')
+  raw = raw.replace(/\s*[-–—]?\s*بصوت\s*:?[\s\S]*$/, '')
            .replace(/\s*[-–—]\s*(الشيخ|د\.|الدكتور).*$/, '').replace(/\s*#\S+/g, '').trim();
   return raw;
 }
@@ -972,8 +972,9 @@ function coverHtml(b, cls) {
   const raw = audioTitle(b && b.title) || 'كتاب صوتي';
   const t = esc(raw);
   const a = esc(cleanTitleText(b && b.author) || '');
-  const fs = raw.length > 70 ? 7.5 : raw.length > 55 ? 8.2 : raw.length > 40 ? 9 : raw.length > 26 ? 10 : 11;
-  const design = `<div class="adesign"><span class="ad-m">🎧</span><span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
+  const fs = raw.length > 55 ? 7.2 : raw.length > 40 ? 8 : raw.length > 26 ? 9 : 10.5;
+  const showGlyph = raw.length <= 30;
+  const design = `<div class="adesign">${showGlyph ? '<span class="ad-m">🎧</span>' : ''}<span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
   const onload = `if(this.naturalWidth>this.naturalHeight*1.15){this.parentNode.classList.add('landscape');}else{this.parentNode.classList.add('fill');}`;
   return `<div class="acover audiocover ${cls || ''}" onclick="event.stopPropagation();openCoverLb(event, ${b && b.id ? b.id : 0}, 'audio')">${bg}${glyph}`
@@ -1079,7 +1080,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227x</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227y</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
