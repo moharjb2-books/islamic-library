@@ -961,7 +961,7 @@ function cleanTitleText(t) {
 function audioTitle(t) {
   // عنوان صوتي نظيف: شيل # و _ و«بصوت: ...» واسم القارئ بعد الشرطة
   let raw = cleanTitleText(t) || '';
-  raw = raw.replace(/\s*[-–—]?\s*ب[\s\u0640\u064B-\u0652]*ص[\s\u0640\u064B-\u0652]*و[\s\u0640\u064B-\u0652]*ت[\s\S]*$/, '')
+  raw = raw.replace(/\s*[-–—]?\s*ب[\u0640\u064B-\u0652]*ص[\u0640\u064B-\u0652]*و[\u0640\u064B-\u0652]*ت[\s\S]*$/, '')
            .replace(/\s*[-–—]\s*(الشيخ|د\.|الدكتور).*$/, '').replace(/\s*#\S+/g, '').trim();
   return raw;
 }
@@ -1087,7 +1087,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227aa</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227bb</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
