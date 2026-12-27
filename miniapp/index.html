@@ -129,7 +129,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   border-radius: 18px;
   padding: 4px 6px 4px 16px;
   box-shadow: 0 8px 24px rgba(60, 20, 20, .18);
-  margin: -34px 16px 0;
+  margin: 8px 16px 0;
   position: relative; z-index: 5;
 }
 .searchbar input {
@@ -147,7 +147,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 }
 
 /* ---------- chips ---------- */
-.chips { box-sizing: border-box; max-width: 100%; display: flex; gap: 8px; padding: 14px 16px 4px; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
+.chips { box-sizing: border-box; max-width: 100%; display: flex; gap: 8px; padding: 12px 16px 4px; flex-wrap: wrap; overflow: visible; }
 .chips .chip { flex: 0 0 auto; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
@@ -361,7 +361,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261227gg';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261227hh';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -506,6 +506,11 @@ window.coverFallback = function(img) {
   img.src = coverSvg(t, id);
 };
 
+// عنوان للعرض: بدون _ و# ورموز مش مدعومة (كان بيطلع «الشيخ_عبدالله_...» ومربعات فاضية)
+function displayTitle(f) {
+  const t = cleanTitleText((f && (f.title || f.file_name)) || '');
+  return t || 'بدون عنوان';
+}
 function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
@@ -514,7 +519,7 @@ function cardHtml(f) {
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <div class="info">
-      <h3>${esc(f.title)}</h3>
+      <h3>${esc(displayTitle(f))}</h3>
       <div class="tags">
         <span class="tag ext">${esc(kind)}</span>
         ${f.size ? `<span class="tag size" dir="ltr">${esc(f.size)}</span>` : ''}
@@ -1018,15 +1023,10 @@ function coverHtml(b, cls) {
   const glyph = '<span class="acglyph">🎧</span>';
   const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
   let raw = audioTitle(b && b.title) || 'كتاب صوتي';
-  // عنوان طويل: نقص عند آخر مسافة قبل 48 حرف (ممنوع كلمة تتقطع في نصها)
-  if (raw.length > 48) {
-    const cut = raw.slice(0, 48);
-    const sp = cut.lastIndexOf(' ');
-    raw = (sp > 24 ? cut.slice(0, sp) : cut).trim() + '…';
-  }
+  // مفيش قص بالنقاط: العنوان بياخد ٤ سطور والخط بيصغر لحد ما يدخل
   const t = esc(raw);
   const a = esc(cleanTitleText(b && b.author) || '');
-  const fs = raw.length > 55 ? 7.2 : raw.length > 40 ? 8 : raw.length > 26 ? 9 : 10.5;
+  const fs = raw.length > 90 ? 6.6 : raw.length > 70 ? 7.2 : raw.length > 55 ? 7.8 : raw.length > 40 ? 8.4 : raw.length > 26 ? 9.2 : 10.5;
   const showGlyph = raw.length <= 30;
   const design = `<div class="adesign">${showGlyph ? '<span class="ad-m">🎧</span>' : ''}<span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
