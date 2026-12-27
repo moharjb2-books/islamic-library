@@ -2415,6 +2415,24 @@ async function handleUpdate(env, update, ctx2) {
         });
         return;
       }
+      // Share link for one audio file: /start adl_<audioFileId>. Separate from
+      // dl_ because the same number exists in files (books) and audio_files,
+      // so a shared audiobook used to deliver a different PDF book.
+      if (param.startsWith('adl_')) {
+        const afid = parseInt(param.slice(4), 10);
+        if (Number.isFinite(afid) && afid > 0) {
+          let arow = await kvAudioFile(env, afid);
+          if (!arow && !(await kvAudioIndex(env))) {
+            try { arow = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(afid).first(); } catch (e) { arow = null; }
+          }
+          if (arow) {
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '🎧 جاري إرسال الملف الصوتي:' });
+            return deliverAudio(env, settings, chatId, arow);
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الملف الصوتي مش موجود دلوقتي.' });
+          return;
+        }
+      }
       // Share link for an audiobook: /start a_<bookId> — deliver the book's files.
       if (param.startsWith('a_')) {
         const aid = parseInt(param.slice(2), 10);

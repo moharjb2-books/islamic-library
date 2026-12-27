@@ -292,14 +292,12 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover.bc { width: 76px; height: 102px; border-radius: 8px; cursor: zoom-in; }
 /* الحوم على الغلاف: يكبر في مكانه ويظهر كامل من غير قص، والباقي مايتحركش */
 .acover.bc { transform-origin: center center; transition: transform .18s ease, box-shadow .18s ease; will-change: transform; }
-.card:hover .acover.bc {
-  transform: scale(1.2); z-index: 6; box-shadow: 0 10px 26px rgba(0,0,0,.28);
-  border-color: var(--accent, #AE1220);
-}
-.card:hover .acover.bc img { object-fit: contain; background: var(--panel2); }
-@media (hover: none) {
-  .card:hover .acover.bc { transform: none; box-shadow: none; border-color: var(--line); }
-  .card:hover .acover.bc img { object-fit: cover; }
+@media (hover: hover) and (pointer: fine) {
+  .card:hover .acover.bc {
+    transform: scale(1.2); z-index: 6; box-shadow: 0 10px 26px rgba(0,0,0,.28);
+    border-color: var(--accent, #AE1220);
+  }
+  .card:hover .acover.bc img { object-fit: contain; background: var(--panel2); }
 }
 /* غلاف صوتي: الصورة كاملة (contain) فوق خلفية مموّهة من نفس الصورة — مفيش قص */
 .acover.audiocover { background: #17171a; }
@@ -548,7 +546,7 @@ window.shareAudioBook = async function(id) {
     const f0 = (r && r.files && r.files[0]) || null;
     if (f0 && f0.id) fid = f0.id;
   } catch (e) {}
-  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_' + (fid || id);
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=adl_' + (fid || id);
   if (navigator.share) { try { await navigator.share({ title: title, text: title + '\n' + url, url: url }); return; } catch (e) {} }
   try { await navigator.clipboard.writeText(url); toast('اتنسخ الرابط — ابعته لأي حد'); } catch (e) { toast(url); }
 };
@@ -947,7 +945,8 @@ window.audioBookDownload = async function(id) {
 window.audioDownload = async function(id) {
   toast('هيوصلك الملف كامل في المحادثة مع البوت 📤');
   const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id } });
-  if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
+  if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
+  else if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
 };
 
 function cleanTitleText(t) {
@@ -1087,7 +1086,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227bb</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227cc</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
