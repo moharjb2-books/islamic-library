@@ -313,6 +313,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   background: linear-gradient(160deg, #7d1016 0%, #4a0a0e 55%, #2b0709 100%); }
 .acover.audiocover.landscape .adesign { display: flex; }
 .acover.audiocover.landscape img, .acover.audiocover.landscape .acbg { display: none; }
+.acover.audiocover.fill img { object-fit: cover; }   /* الغلاف الطولي يملأ الإطار */
 .acover.audiocover .adesign .ad-t { color: #fff; font-size: 12px; font-weight: 700; line-height: 1.35;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
   overflow-wrap: break-word; word-break: normal; hyphens: none; }
@@ -907,6 +908,15 @@ window.openAudioBook = async function(id) {
 
 window.closeAudioBook = function() { state.audioBook = null; render(); };
 
+window.audioBookDownload = async function(id) {
+  // كتاب بملف واحد: يتبعت على طول. أكثر من ملف: تفتح قايمة الأجزاء.
+  try {
+    const r = await api('/api/audio/book?id=' + id);
+    const files = (r && r.files) || [];
+    if (files.length === 1) return audioDownload(files[0].id);
+    return openAudioBook(id);
+  } catch (e) { return openAudioBook(id); }
+};
 window.audioDownload = async function(id) {
   toast('هيوصلك الملف كامل في المحادثة مع البوت 📤');
   const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id } });
@@ -934,8 +944,8 @@ function coverHtml(b, cls) {
   const fs = raw.length > 60 ? 9.5 : raw.length > 40 ? 10.5 : raw.length > 24 ? 11.5 : 12.5;
   const design = `<div class="adesign"><span class="ad-m">🎧</span><span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
-  const onload = `if(this.naturalWidth>this.naturalHeight*1.15){this.parentNode.classList.add('landscape');}`;
-  return `<div class="acover audiocover ${cls || ''}">${bg}${glyph}`
+  const onload = `if(this.naturalWidth>this.naturalHeight*1.15){this.parentNode.classList.add('landscape');}else{this.parentNode.classList.add('fill');}`;
+  return `<div class="acover audiocover ${cls || ''}" onclick="event.stopPropagation();openCoverLb(event, ${b && b.id ? b.id : 0})">${bg}${glyph}`
     + (url ? `<img src="${esc(url)}" alt="" loading="lazy" onload="${onload}" onerror="this.remove()">` : '')
     + design + `</div>`;
 }
@@ -957,7 +967,7 @@ function audioBookCard(b) {
         ${b.dur_text ? `<span class="tag size" dir="ltr">${esc(b.dur_text)}</span>` : ''}
       </div>
       <div class="fsize">${meta}</div>
-      <div class="actions"><button class="dl" onclick="event.stopPropagation();download(${b.id}, true)">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareBook(${b.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="event.stopPropagation();toggleFav(${b.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
+      <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${b.id})">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareBook(${b.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="event.stopPropagation();toggleFav(${b.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
     ${coverHtml(b, 'bc')}
   </div>`;
@@ -1035,7 +1045,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227k</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227m</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
