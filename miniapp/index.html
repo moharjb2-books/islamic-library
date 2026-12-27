@@ -188,7 +188,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   font-size: 13.5px; font-weight: 700;
   padding: 9px 22px; border-radius: 11px; display: inline-flex; align-items: center; gap: 6px;
 }
-.dl.link { background: transparent; color: var(--brand-ink); border: 1.5px dashed var(--brand); }
+.dl.link { background: transparent; color: var(--brand-ink); border: 1.5px dashed var(--brand); text-decoration: none; }
 .dl.pending { background: var(--pending-bg); color: var(--pending-ink); border: 1.5px solid var(--line); cursor: default; font-weight: 600; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .actions { gap: 6px; flex-wrap: nowrap; }
@@ -508,7 +508,7 @@ function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
     ? `<button class="dl" onclick="download(${f.id}, true)">تحميل</button>`
-    : `<a class="dl link" href="https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_${f.id}" target="_blank" rel="noopener">فتح في البوت</a>`;
+    : `<button class="dl link" onclick="openExtLib('https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_${f.id}')">فتح في البوت</button>`;
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <div class="info">
@@ -810,7 +810,7 @@ function audioFavsHtml() {
   if (!list.length) return '';
   return `<div class="sec-head"><h2>⭐ كتب صوتية محفوظة</h2></div><div class="list">`
     + list.map(x => `<div class="card audiobook" onclick="openAudioBook(${x.id})">
-        <div class="info"><h3>${esc(cleanTitle(x.title))}</h3>
+        <div class="info"><h3>${esc(audioTitle(x.title) || 'كتاب صوتي')}</h3>
           <div class="tags"><span class="tag ext">صوتي</span></div>
           <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${x.id})">تحميل</button><button class="dl act on" onclick="event.stopPropagation();toggleAudioFav(${x.id})">★المفضلة</button></div>
         </div>${coverHtml({ id: x.id, title: x.title, cover: '/cover/' + x.id }, 'bc')}</div>`).join('')
@@ -948,16 +948,20 @@ function cleanTitleText(t) {
   x = x.replace(/\s*\|\s*/g, ' — ').replace(/\s{2,}/g, ' ').trim();
   return x;
 }
+function audioTitle(t) {
+  // عنوان صوتي نظيف: شيل # و _ و«بصوت: ...» واسم القارئ بعد الشرطة
+  let raw = cleanTitleText(t) || '';
+  raw = raw.replace(/\s*[-–—]\s*بصوت.*$/, '').replace(/\s*بصوت\s*:.*$/, '')
+           .replace(/\s*[-–—]\s*(الشيخ|د\.|الدكتور).*$/, '').replace(/\s*#\S+/g, '').trim();
+  return raw;
+}
 function coverHtml(b, cls) {
   const url = b && b.cover ? API + b.cover : (b && b.id ? API + '/cover/' + b.id : '');
   const glyph = '<span class="acglyph">🎧</span>';
   const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
-  let raw = cleanTitle(b && b.title) || 'كتاب صوتي';
-  // اسم الكتاب بس: شيل «بصوت:» وما بعدها وأي شرطة تفصيل
-  raw = raw.replace(/\s*[-–—]\s*بصوت.*$/, '').replace(/\s*بصوت\s*:.*$/, '')
-           .replace(/\s*[-–—]\s*(الشيخ|د\.|الدكتور).*$/, '').trim();
+  const raw = audioTitle(b && b.title) || 'كتاب صوتي';
   const t = esc(raw);
-  const a = esc(cleanTitle(b && b.author) || '');
+  const a = esc(cleanTitleText(b && b.author) || '');
   const fs = raw.length > 60 ? 9.5 : raw.length > 40 ? 10.5 : raw.length > 24 ? 11.5 : 12.5;
   const design = `<div class="adesign"><span class="ad-m">🎧</span><span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
@@ -977,7 +981,7 @@ function audioBookCard(b) {
   // نفس شكل كارت الـPDF بالحرف: نفس مقاس الغلاف ونفس ترتيب العنوان/الشارات/الأزرار
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
     <div class="info">
-      <h3>${esc(cleanTitle(b.title).replace(/\s*بصوت\s*:.*$/,'').replace(/\s*#\S+/g,'').trim())}</h3>
+      <h3>${esc(audioTitle(b.title) || 'كتاب صوتي')}</h3>
       <div class="tags">
         <span class="tag ext">صوتي</span>
         ${b.size ? `<span class="tag size" dir="ltr">${esc(b.size)}</span>` : ''}
@@ -999,13 +1003,14 @@ function renderAudioList() {
       ? `<div class="empty"><span class="big">🔍</span>مفيش كتاب صوتي بالاسم ده.<br>جرّب كلمة تانية أو اسم القارئ.</div>`
       : `<div class="empty"><span class="big">🎧</span>قسم الكتب الصوتية بيتجهّز دلوقتي.<br>جرّب تاني بعد شوية.</div>`);
   const sub = a.total ? `${a.total.toLocaleString('ar-EG')} كتاب صوتي — ملفات كاملة عند الطلب` : 'من قناة الكتب الصوتية';
+  const favs = audioFavsHtml();
   const box = `<div class="asearch-wrap">
     <input class="asearch" type="search" inputmode="search" placeholder="ابحث في الصوتيات أو باسم القارئ" value="${esc(a.q || '')}" enterkeyhint="search"
       oninput="state.audio.q=this.value"
       onkeydown="if(event.key==='Enter'){event.preventDefault();runAudioSearch();}">
     <button class="asearch-go" onclick="runAudioSearch()">بحث</button>
   </div>`;
-  document.getElementById('app').innerHTML = headerHtml('الكتب الصوتية', sub) + box + body + navHtml();
+  document.getElementById('app').innerHTML = headerHtml('الكتب الصوتية', sub) + box + favs + body + navHtml();
 }
 
 function audioFileRow(f) {
@@ -1027,7 +1032,7 @@ function renderAudioBook() {
   const r = state.audioBook, b = r.book, files = r.files || [];
   const meta = metaHtml([files.length ? `${files.length.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '', b.size || '']);
   const head = `<div class="ab-head">${coverHtml(b, 'big')}
-    <div><h2>${esc(b.title)}</h2>
+    <div><h2>${esc(audioTitle(b.title) || 'كتاب صوتي')}</h2>
       ${b.author ? `<div class="author">🎙 ${esc(b.author)}</div>` : ''}
       <div class="meta">${meta}</div>
     </div></div>
@@ -1062,7 +1067,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227t</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227u</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
