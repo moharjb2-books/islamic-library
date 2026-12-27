@@ -359,6 +359,8 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
+// من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
+const NO_INIT = !initData;
 
 const state = {
   tab: 'search', q: '', ext: 'all', items: [], hasMore: false, counts: null,
@@ -372,6 +374,7 @@ state.isAdminView = params.get('admin') === '1';
 
 const EXT_LABELS = { all: 'الكل', pdf: 'PDF', epub: 'EPUB', docx: 'Word', audio: 'صوتي' };
 const LETTER_COLORS = ['--l1','--l2','--l3','--l4','--l5','--l6'].map(n => 'var(' + n + ')');
+const num = n => (Number(n) || 0).toLocaleString('ar-EG');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Values interpolated into an inline handler sit in a JS string literal inside
 // an HTML attribute: HTML-escaping alone is not enough, because the parser
@@ -395,11 +398,17 @@ async function api(path, opts = {}) {
   } else {
     path += sep + 'init=' + encodeURIComponent(initData);
   }
+  // شبكة معلّقة ما تسيبش التطبيق في سبينر أبدي: ١٥ ثانية وبعدها رسالة واضحة
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  if (ctl) opts.signal = ctl.signal;
+  const tmr = setTimeout(() => { try { if (ctl) ctl.abort(); } catch (e) {} }, 15000);
   try {
     const r = await fetch(API + path, opts);
+    clearTimeout(tmr);
     return await r.json();
   } catch (e) {
-    return { error: 'network', message: 'تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مجددًا.' };
+    clearTimeout(tmr);
+    return { error: 'network', message: 'الاتصال بطيء أو مقطوع. جرّب تاني بعد لحظة.' };
   }
 }
 
@@ -528,11 +537,19 @@ window.download = function(id, direct) {
   // كل تحميل بيروح للبوت يبعت الملف نفسه جوه المحادثة.
   // ممنوع أي deep link أو tg.openLink هنا: ده اللي كان بيفتح Telegram X ويطلع
   // المستخدم بره الميني آب بدل ما الملف يوصل.
-  saveHistory(id, f);
-  toast('هيوصلك الملف في المحادثة مع البوت 📤');
+  // ضغطة واحدة = طلب واحد: الضغط المتكرر كان بيبعت الملف مرتين.
+  window.__dlBusy = window.__dlBusy || {};
+  if (window.__dlBusy[id]) return;
+  window.__dlBusy[id] = true;
+  toast('بنبعت الملف للمحادثة…');
   api('/api/send', { method: 'POST', data: { file_id: id } })
-    .then(r => { if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.'); })
-    .catch(() => toast('تعذّر الإرسال، جرّب تاني.'));
+    .then(r => {
+      if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
+      else if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
+      else { toast('وصل الملف في المحادثة مع البوت 📤'); saveHistory(id, f, 'book'); }
+    })
+    .catch(() => toast('تعذّر الإرسال، جرّب تاني.'))
+    .then(() => { delete window.__dlBusy[id]; });
 };
 
 window.shareAudioBook = async function(id) {
@@ -573,10 +590,10 @@ window.shareBook = async function(id) {
   }
 };
 
-function saveHistory(id, f) {
+function saveHistory(id, f, kind) {
   try {
     const h = JSON.parse(localStorage.getItem('dl_history') || '[]').filter(x => x.id !== id);
-    h.unshift({ id, at: Date.now(), t: f ? cleanTitle(f) : '', a: (f && f.author) || '' });
+    h.unshift({ id, at: Date.now(), t: f ? cleanTitle(f) : '', a: (f && f.author) || '', k: kind || 'book' });
     localStorage.setItem('dl_history', JSON.stringify(h.slice(0, 60)));
   } catch (e) {}
 }
@@ -664,7 +681,9 @@ async function doSearch() {
   state.loading = true;
   if (document.getElementById('results')) updateSearchResults(); else render();
   const r = await api(`/api/search?q=${encodeURIComponent(q)}&ext=${state.ext}`);
+  // بحث أحدث بدأ: مانلمسش الحالة، بس لازم نطفي سبينر البحث القديم
   if (q !== state.q) return;
+  if (r && r.error) { state.loading = false; toast(r.message || 'تعذّر البحث، جرّب تاني'); if (document.getElementById('results')) updateSearchResults(); else render(); return; }
   state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null; state.blocked = !!r.blocked;
   state.loading = false;
   if (document.getElementById('results')) updateSearchResults(); else render();
@@ -675,6 +694,7 @@ async function loadLatest() {
 }
 async function loadFavs() {
   const r = await api('/api/favs');
+  if (r && r.error) toast(r.message || 'تعذّر تحميل المفضلة');
   // /api/favs returns the stored title (file name included); show it like the
   // search list does: no extension, underscores as spaces.
   state.items = (r.items || []).map(f => ({ ...f, title: String(f.title || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ') })); state.counts = null; state.hasMore = false; state.suggestions = null; state.external = null;
@@ -691,7 +711,7 @@ function renderHistory() {
     return `<div class="card"><div class="info"><h3>${esc(title)}</h3>
       ${x.a ? `<div class="author">${esc(x.a)}</div>` : ''}
       <div class="author">${when}</div>
-      <div class="actions"><button class="dl" onclick="download(${x.id}, true)">إعادة التحميل</button></div></div></div>`;
+      <div class="actions"><button class="dl" onclick="${x.k === 'audio' ? 'audioDownload(' + x.id + ')' : 'download(' + x.id + ', true)'}">إعادة التحميل</button></div></div></div>`;
   };
   app.innerHTML = headerHtml('تحميلاتي', 'الملفات التي حمّلتها مؤخرًا من المكتبة') +
     (h.length ? `<div class="list">${h.map(row).join('')}</div>`
@@ -702,13 +722,14 @@ function renderHistory() {
     Promise.all(missing.map(id => api('/api/file?id=' + id).then(r => ({ id, it: r && r.item })).catch(() => null)))
       .then(rows => {
         let changed = false;
-        const cur = JSON.parse(localStorage.getItem('dl_history') || '[]');
+        let cur = [];
+        try { cur = JSON.parse(localStorage.getItem('dl_history') || '[]'); } catch (e) { cur = []; }
         cur.forEach(x => {
           const hit = rows.find(r => r && r.id === x.id && r.it);
           if (hit && !x.t) { x.t = cleanTitle(hit.it); x.a = hit.it.author || ''; changed = true; }
         });
         if (changed) {
-          localStorage.setItem('dl_history', JSON.stringify(cur));
+          try { localStorage.setItem('dl_history', JSON.stringify(cur)); } catch (e) {}
           if (state.tab === 'dl') renderHistory();
         }
       });
@@ -735,11 +756,20 @@ function currentTheme() {
 }
 window.toggleTheme = function() {
   const next = currentTheme() === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('theme', next);
+  try { localStorage.setItem('theme', next); } catch (e) {}
   applyTheme(next);
   render();
 };
 applyTheme(localStorage.getItem('theme'));
+if (NO_INIT) {
+  // من غير بيانات تليجرام مفيش أي طلب هينجح: نقولها صريحة بدل توست «تعذّر» على كل زرار
+  setTimeout(function() {
+    const b = document.createElement('div');
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:80;background:#AE1220;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:inherit';
+    b.textContent = 'افتح المكتبة من داخل تليجرام (زرار البوت) — التطبيق هنا بلا صلاحية.';
+    document.body.appendChild(b);
+  }, 400);
+}
 
 function headerHtml(title, sub) {
   const dark = currentTheme() === 'dark';
@@ -787,7 +817,13 @@ function extLinksHtml(q) {
   return `<div class="sug"><div class="sug-lbl">🔗 بحث خارجي (مكتبات سنّية موثوقة):</div>`
     + links.map(([t, u]) => `<button onclick="openExtLib('${u}')">${t}</button>`).join('') + `</div>`;
 }
-window.openExtLib = function(u) { const v = safeUrl(u); if (!v) return toast('رابط غير صالح'); if (tg && tg.openLink) tg.openLink(v); else window.open(v, '_blank'); };
+window.openExtLib = function(u) {
+  const v = safeUrl(u); if (!v) return toast('رابط غير صالح');
+  // t.me داخل WebView: openTelegramLink بيفتحه جوه تليجرام نفسه
+  const isTg = /^https?:\/\/(t\.me|telegram\.me)\//i.test(v);
+  if (isTg && tg && tg.openTelegramLink) { try { return tg.openTelegramLink(v); } catch (e) {} }
+  if (tg && tg.openLink) tg.openLink(v); else window.open(v, '_blank');
+};
 
 // External books render as the same card shape as channel books,
 // with just the site name where channel books show @channel.
@@ -869,7 +905,7 @@ function countText() {
 
 function subText() {
   return (state.tab === 'favs' || state.favOnly) ? 'كتبك المحفوظة'
-    : (state.q && state.counts ? countText() : `أكثر من ${state.stats.files.toLocaleString('ar-EG')} ملف جاهز للتحميل`);
+    : (state.q && state.counts ? countText() : `أكثر من ${num(state.stats.files)} ملف جاهز للتحميل`);
 }
 
 function updateSearchResults() {
@@ -901,6 +937,8 @@ async function loadAudio(off) {
   }
   const q = state.audio.q || '';
   const r = await api(`/api/audio?off=${at}&limit=24${q ? '&q=' + encodeURIComponent(q) : ''}`);
+  if (r && r.error) { state.audio.err = true; toast(r.message || 'تعذّر تحميل الصوتيات، جرّب تاني'); render(); return; }
+  state.audio.err = false;
   const more = r.books || [];
   state.audio.books = append ? state.audio.books.concat(more) : more;
   state.audio.off = at;
@@ -944,10 +982,16 @@ window.audioBookDownload = async function(id) {
   } catch (e) { return openAudioBook(id); }
 };
 window.audioDownload = async function(id) {
-  toast('هيوصلك الملف كامل في المحادثة مع البوت 📤');
-  const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id } });
-  if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
-  else if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
+  window.__dlBusy = window.__dlBusy || {};
+  if (window.__dlBusy[id]) return;
+  window.__dlBusy[id] = true;
+  toast('بنبعت الملف للمحادثة…');
+  try {
+    const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id } });
+    if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
+    else if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
+    else { toast('وصل الملف في المحادثة مع البوت 📤'); saveHistory(id, { title: 'ملف صوتي' }, 'audio'); }
+  } finally { delete window.__dlBusy[id]; }
 };
 
 function cleanTitleText(t) {
@@ -994,7 +1038,7 @@ function metaHtml(parts) {
 
 function audioBookCard(b) {
   const isFav = !!afavsLoad()[b.id];
-  const meta = metaHtml([b.files ? `${b.files.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '']);
+  const meta = metaHtml([b.files ? `${num(b.files)} ملف` : '', b.dur_text || '']);
   // نفس شكل كارت الـPDF بالحرف: نفس مقاس الغلاف ونفس ترتيب العنوان/الشارات/الأزرار
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
     <div class="info">
@@ -1019,7 +1063,7 @@ function renderAudioList() {
     : (a.q
       ? `<div class="empty"><span class="big">🔍</span>مفيش كتاب صوتي بالاسم ده.<br>جرّب كلمة تانية أو اسم القارئ.</div>`
       : `<div class="empty"><span class="big">🎧</span>قسم الكتب الصوتية بيتجهّز دلوقتي.<br>جرّب تاني بعد شوية.</div>`);
-  const sub = a.total ? `${a.total.toLocaleString('ar-EG')} كتاب صوتي — ملفات كاملة عند الطلب` : 'من قناة الكتب الصوتية';
+  const sub = a.total ? `${num(a.total)} كتاب صوتي — ملفات كاملة عند الطلب` : 'من قناة الكتب الصوتية';
   const favs = audioFavsHtml();
   const box = `<div class="asearch-wrap">
     <input class="asearch" type="search" inputmode="search" placeholder="ابحث في الصوتيات أو باسم القارئ" value="${esc(a.q || '')}" enterkeyhint="search"
@@ -1033,8 +1077,11 @@ function renderAudioList() {
 function audioFileRow(f) {
   let main = (f.descr || f.title || f.file_name || 'ملف').trim();
   // رقم الجزء بيتعرض في الشارة، فممنوع يتكرر في أول العنوان
-  main = main.replace(new RegExp('^\\s*' + (Number(f.ord) + 1) + '\\s*[-–—\\.\)]?\\s*'), '').trim() || main;
-  main = main.replace(/^[\u0660-\u0669\u06F0-\u06F9]+\s*[-–—\.\)]?\s*/, '').trim() || main;
+  // رقم الجزء بيتشال بس لو واقف لوحده (بعده مسافة/شرطة/نقطة أو آخر النص).
+  // قبل كده كان بياكل أول رقم من العنوان: «10 فوائد» → «0 فوائد».
+  const ordN = String(Number(f.ord) + 1);
+  const ordAr = ordN.replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+  main = main.replace(new RegExp('^\\s*(?:' + ordN + '|' + ordAr + ')(?=\\s|$|[-–—\\.\\)])\\s*[-–—\\.\\)]?\\s*'), '').trim() || main;
   const sub = (f.descr && f.title && f.title !== f.descr) ? f.title : '';
   const meta = metaHtml([f.performer ? '🎙 ' + f.performer : '', f.dur_text || '', f.size || '']);
   return `<div class="card afile">
@@ -1050,10 +1097,10 @@ function audioFileRow(f) {
 
 function renderAudioBook() {
   const r = state.audioBook, b = r.book, files = r.files || [];
-  const meta = metaHtml([files.length ? `${files.length.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '', b.size || '']);
+  const meta = metaHtml([files.length ? `${num(files.length)} ملف` : '', b.dur_text || '', b.size || '']);
   const head = `<div class="ab-head">${coverHtml(b, 'big')}
     <div><h2>${esc(audioTitle(b.title) || 'كتاب صوتي')}</h2>
-      ${b.author ? `<div class="author">🎙 ${esc(b.author)}</div>` : ''}
+      ${b.author ? `<div class="author">🎙 ${esc(cleanTitleText(b.author).replace(/\s*#\S+/g, ' ').trim())}</div>` : ''}
       <div class="meta">${meta}</div>
     </div></div>
     <button class="ab-back" onclick="closeAudioBook()">→ رجوع للكتب الصوتية</button>`;
@@ -1071,7 +1118,7 @@ function render() {
 
   const title = (state.tab === 'favs' || state.favOnly) ? 'المفضلة' : (state.q ? 'نتائج البحث' : 'ماذا تريد أن تقرأ اليوم؟');
   const sub = (state.tab === 'favs' || state.favOnly) ? 'كتبك المحفوظة'
-    : (state.q && state.counts ? countText() : `أكثر من ${state.stats.files.toLocaleString('ar-EG')} ملف جاهز للتحميل`);
+    : (state.q && state.counts ? countText() : `أكثر من ${num(state.stats.files)} ملف جاهز للتحميل`);
 
   let body = '';
   if (state.tab === 'search') {
@@ -1086,8 +1133,8 @@ function render() {
   if (state.tab === 'search' && !state.q) {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
-      <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227dd</div>`;
+      <div><b>+${num(state.stats.files)}</b><span>ملف جاهز للتحميل</span></div>
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227ee</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -1147,7 +1194,7 @@ function renderAdmin() {
   const app = document.getElementById('app');
   app.innerHTML = `
   <div class="admin-hero"><h1>لوحة التحكم</h1>
-    <div class="sub">${a.files.toLocaleString('ar-EG')} ملف · ${a.users.toLocaleString('ar-EG')} مستخدم · ${a.channels.length} مصدر</div></div>
+    <div class="sub">${num(a.files)} ملف · ${num(a.users)} مستخدم · ${a.channels.length} مصدر</div></div>
   ${a.db_down ? `<div class="panel" style="border:1px solid var(--accent);background:var(--notice-bg)"><p style="margin:0">${esc(a.notice || '')}</p></div>` : ''}
 
   <div class="panel"><h2>📥 بانتظار الموافقة${a.pending ? ` (${a.pending})` : ''}</h2>
@@ -1161,7 +1208,7 @@ function renderAdmin() {
   </div>
 
   <div class="panel"><h2>📊 الإحصائيات</h2>
-    <div class="ch-row"><span class="cnt">الإجمالي</span><span class="who">${(a.users || 0).toLocaleString('ar-EG')} مستخدم</span></div>
+    <div class="ch-row"><span class="cnt">الإجمالي</span><span class="who">${num(a.users)} مستخدم</span></div>
     <div class="ch-row"><span class="cnt">جدد اليوم</span><span class="who">${a.users_today || 0}</span></div>
     <div class="ch-row"><span class="cnt">نشط اليوم</span><span class="who">${a.active_today || 0}</span></div>
     <div class="ch-row"><span class="cnt">عمليات البحث (اليوم / الإجمالي)</span><span class="who">${a.searches_today || 0} / ${a.searches_total || 0}</span></div>
@@ -1369,7 +1416,11 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
 (async function boot() {
   try {
     const [stats, me] = await Promise.all([api('/api/stats'), api('/api/me')]);
-    state.stats = stats; state.me = me;
+    // رد /api/stats ممكن يرجع {error}: مانستبدلش الحالة القديمة بيه ولا نكسر render
+    state.stats = Object.assign({ files: 0, channels: 0 }, state.stats || {}, (stats && !stats.error) ? stats : {});
+    state.stats.files = Number(state.stats.files) || 0;
+    state.stats.channels = Number(state.stats.channels) || 0;
+    state.me = me || state.me;
   } catch (e) {}
   if (state.isAdminView) {
     if (state.me && state.me.is_admin) return loadAdmin();
