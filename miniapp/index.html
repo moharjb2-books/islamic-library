@@ -300,9 +300,13 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .card:hover .acover.bc img, .acover.bc.zoom img { object-fit: contain; background: var(--panel2); }
 /* على الموبايل مفيش hover: التكبير باللمس بس */
 @media (hover: none) {
-  .card:hover .acover.bc { transform: none; box-shadow: none; border-color: var(--line); }
-  .card:hover .acover.bc img { object-fit: cover; }
-  .acover.bc.zoom { transform: scale(1.35); }
+  .card:hover .acover.bc:not(.zoom) { transform: none; box-shadow: none; border-color: var(--line); }
+  .card:hover .acover.bc:not(.zoom) img { object-fit: cover; }
+  .card:hover .acover.bc.zoom, .acover.bc.zoom {
+    transform: scale(1.35); z-index: 6; box-shadow: 0 12px 28px rgba(0,0,0,.30);
+    border-color: var(--accent, #AE1220);
+  }
+  .card:hover .acover.bc.zoom img, .acover.bc.zoom img { object-fit: contain; background: var(--panel2); }
 }
 .ab-head { display: flex; gap: 14px; align-items: flex-start; padding: 18px 16px 6px; }
 .ab-head h2 { font-size: 19px; line-height: 1.45; margin-bottom: 4px; }
@@ -976,7 +980,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227a</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227b</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
