@@ -363,7 +363,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261227ii';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261227jj';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -378,7 +378,8 @@ const state = {
 const params = new URLSearchParams(location.search);
 state.isAdminView = params.get('admin') === '1';
 
-const num = n => (Number(n) || 0).toLocaleString('ar-EG');
+// فاصل الآلاف العربي (U+066C) مش موجود في خط التطبيق وبيطلع مربع فاضي: بنطبع الأرقام بلا فواصل
+const num = n => (Number(n) || 0).toLocaleString('ar-EG', { useGrouping: false });
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Values interpolated into an inline handler sit in a JS string literal inside
 // an HTML attribute: HTML-escaping alone is not enough, because the parser
@@ -906,8 +907,8 @@ function resultsHtml() {
 
 function countText() {
   const c = state.counts || {};
-  const n = (c.all || 0).toLocaleString('ar-EG');
-  if (c.capped) return `وجدنا نحو ${(c.total || c.all || 0).toLocaleString('ar-EG')} نتيجة، اضغط عرض المزيد لباقيها`;
+  const n = (c.all || 0).toLocaleString('ar-EG', { useGrouping: false });
+  if (c.capped) return `وجدنا نحو ${(c.total || c.all || 0).toLocaleString('ar-EG', { useGrouping: false })} نتيجة، اضغط عرض المزيد لباقيها`;
   return `وجدنا ${n} نتيجة مطابقة لبحثك`;
 }
 
@@ -1257,7 +1258,7 @@ function renderAdmin() {
     ${a.channels.length ? a.channels.map(c => `<div class="ch-row">
       <button class="x" onclick="rmChannel('${jsStr(c.username)}')">✕</button>
       <label class="switch"><input type="checkbox" ${c.active ? 'checked' : ''} onchange="toggleChannel('${jsStr(c.username)}', this.checked)"><span class="sl"></span></label>
-      <span class="cnt">${(c.file_count || 0).toLocaleString('ar-EG')} ملف</span>
+      <span class="cnt">${(c.file_count || 0).toLocaleString('ar-EG', { useGrouping: false })} ملف</span>
       <span class="who"><span class="dot ${c.active ? 'g' : 'r'}"></span>@${esc(c.username)}</span>
     </div>`).join('') : '<div class="hint">لا مصادر بعد.</div>'}
   </div>
@@ -1398,7 +1399,7 @@ window.bcPreview = async function() {
   const b = event && event.target; busy(b, true);
   const r = await api('/api/admin/broadcast', { method: 'POST', data: { action: 'preview' } });
   busy(b, false);
-  document.getElementById('bcInfo').textContent = r.users !== undefined ? `سيصل إلى ${r.users.toLocaleString('ar-EG')} مستخدم` : (r.message || 'تعذر الجلب');
+  document.getElementById('bcInfo').textContent = r.users !== undefined ? `سيصل إلى ${r.users.toLocaleString('ar-EG', { useGrouping: false })} مستخدم` : (r.message || 'تعذر الجلب');
 };
 window.bcSend = async function() {
   const t = document.getElementById('bcText').value.trim();
