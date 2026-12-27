@@ -135,7 +135,10 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .searchbar input {
   flex: 1; border: 0; outline: 0; background: transparent;
   font-family: inherit; font-size: 16px; padding: 12px 0; color: var(--ink);
+  min-width: 0; text-overflow: ellipsis;
 }
+/* على الشاشات الضيقة (320px) النص الطويل كان بيتقطع جوه الحقل */
+@media (max-width: 340px) { .searchbar input { font-size: 13.5px; padding-inline: 8px; } }
 .searchbar input::placeholder { color: var(--muted); }
 .searchbar .go {
   background: var(--cta); color: var(--cta-ink); border: 0; border-radius: 13px;
@@ -358,7 +361,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261227ff';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261227gg';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -366,7 +369,7 @@ const NO_INIT = !initData;
 const state = {
   tab: 'search', q: '', ext: 'all', items: [], hasMore: false, counts: null,
   stats: { files: 0, channels: 0 }, me: null, favs: {}, favOnly: false, loading: false,
-  admin: null, isAdminView: false,
+  admin: null, adminItems: [], isAdminView: false,
   audio: { books: [], hasMore: false, off: 0, total: 0, q: '' },
   audioBook: null,
 };
@@ -390,6 +393,8 @@ function toast(msg) {
 }
 
 async function api(path, opts = {}) {
+  const TIMEOUT = opts.timeout || 15000;   // الإرسال بياخد وقت أطول من قراءة عادية
+  delete opts.timeout;
   const sep = path.includes('?') ? '&' : '?';
   if (opts.method === 'POST') {
     opts.headers = { 'content-type': 'application/json' };
@@ -400,7 +405,7 @@ async function api(path, opts = {}) {
   // شبكة معلّقة ما تسيبش التطبيق في سبينر أبدي: ١٥ ثانية وبعدها رسالة واضحة
   const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   if (ctl) opts.signal = ctl.signal;
-  const tmr = setTimeout(() => { try { if (ctl) ctl.abort(); } catch (e) {} }, 15000);
+  const tmr = setTimeout(() => { try { if (ctl) ctl.abort(); } catch (e) {} }, TIMEOUT);
   try {
     const r = await fetch(API + path, opts);
     clearTimeout(tmr);
@@ -466,7 +471,6 @@ function coverSvg(title, id) {
 }
 // الغلاف: الحوم بيعرض معاينة عائمة كبيرة (ديسكتوب)، والضغط بيفتح معاينة كاملة.
 // الضغط على الغلاف لا يحمّل ولا يفتح البوت إطلاقًا — التحميل من زرار «تحميل» بس.
-function hideCvp() { /* no popup left to hide */ }
 let lbEl = null;
 function ensureLb() {
   if (!lbEl) {
@@ -482,7 +486,6 @@ function ensureLb() {
 }
 window.openCoverLb = function(ev, id, kind) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
-  hideCvp();
   const lb = ensureLb();
   // مساحة الغلاف حسب نوع العنصر: كتاب أو صوتي (الرقم ممكن يكون مشترك)
   lb.querySelector('img').src = API + '/cover/' + (kind === 'audio' ? 'audio/' : 'book/') + id;
@@ -528,18 +531,19 @@ window.download = function(id, direct) {
   // ممنوع أي deep link أو tg.openLink هنا: ده اللي كان بيفتح Telegram X ويطلع
   // المستخدم بره الميني آب بدل ما الملف يوصل.
   // ضغطة واحدة = طلب واحد: الضغط المتكرر كان بيبعت الملف مرتين.
+  const busyKey = 'book:' + id;
   window.__dlBusy = window.__dlBusy || {};
-  if (window.__dlBusy[id]) return;
-  window.__dlBusy[id] = true;
+  if (window.__dlBusy[busyKey]) return;
+  window.__dlBusy[busyKey] = true;
   toast('بنبعت الملف للمحادثة…');
-  api('/api/send', { method: 'POST', data: { file_id: id } })
+  api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 })
     .then(r => {
       if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
       else if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
       else { toast('وصل الملف في المحادثة مع البوت 📤'); saveHistory(id, f, 'book'); }
     })
     .catch(() => toast('تعذّر الإرسال، جرّب تاني.'))
-    .then(() => { delete window.__dlBusy[id]; });
+    .then(() => { delete window.__dlBusy[busyKey]; });
 };
 
 window.shareAudioBook = async function(id) {
@@ -666,12 +670,17 @@ async function loadMore() {
 
 async function doSearch() {
   const q = state.q;
+  const seq = (state.searchSeq = (state.searchSeq || 0) + 1);
   state.favOnly = false;
   state.loading = true;
   if (document.getElementById('results')) updateSearchResults(); else render();
   const r = await api(`/api/search?q=${encodeURIComponent(q)}&ext=${state.ext}`);
   // بحث أحدث بدأ: مانلمسش الحالة، بس لازم نطفي سبينر البحث القديم
-  if (q !== state.q) return;
+  if (q !== state.q) {
+    // بحث أحدث بدأ: مانكتبش نتايجه، بس نطفي السبينر لو لسه إحنا آخر بحث
+    if (seq === state.searchSeq) { state.loading = false; if (document.getElementById('results')) updateSearchResults(); else render(); }
+    return;
+  }
   if (r && r.error) { state.loading = false; toast(r.message || 'تعذّر البحث، جرّب تاني'); if (document.getElementById('results')) updateSearchResults(); else render(); return; }
   state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null; state.blocked = !!r.blocked;
   state.loading = false;
@@ -757,7 +766,7 @@ if (NO_INIT) {
   // من غير بيانات تليجرام مفيش أي طلب هينجح: نقولها صريحة بدل توست «تعذّر» على كل زرار
   setTimeout(function() {
     const b = document.createElement('div');
-    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:80;background:#AE1220;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:inherit';
+    b.style.cssText = 'position:fixed;top:54px;left:0;right:0;z-index:80;background:#AE1220;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:inherit';
     b.textContent = 'افتح المكتبة من داخل تليجرام (زرار البوت) — التطبيق هنا بلا صلاحية.';
     document.body.appendChild(b);
   }, 400);
@@ -970,16 +979,23 @@ window.audioBookDownload = async function(id) {
   } catch (e) { return openAudioBook(id); }
 };
 window.audioDownload = async function(id) {
+  const busyKey = 'audio:' + id;
   window.__dlBusy = window.__dlBusy || {};
-  if (window.__dlBusy[id]) return;
-  window.__dlBusy[id] = true;
+  if (window.__dlBusy[busyKey]) return;
+  window.__dlBusy[busyKey] = true;
   toast('بنبعت الملف للمحادثة…');
   try {
-    const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id } });
+    const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id }, timeout: 60000 });
     if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
     else if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
-    else { toast('وصل الملف في المحادثة مع البوت 📤'); saveHistory(id, { title: 'ملف صوتي' }, 'audio'); }
-  } finally { delete window.__dlBusy[id]; }
+    else {
+      toast('وصل الملف في المحادثة مع البوت 📤');
+      const bk = state.audioBook && state.audioBook.book;
+      const frow = state.audioBook && (state.audioBook.files || []).find(f => f.id === id);
+      const nm = (frow && (frow.title || frow.file_name)) || (bk && bk.title) || ('ملف صوتي #' + id);
+      saveHistory(id, { title: nm }, 'audio');
+    }
+  } finally { delete window.__dlBusy[busyKey]; }
 };
 
 function cleanTitleText(t) {
@@ -1111,7 +1127,7 @@ function render() {
   let body = '';
   if (state.tab === 'search') {
     body += `<div class="searchbar">
-      <input id="q" placeholder="اسم الكتاب أو المؤلف" value="${esc(state.q)}" enterkeyhint="search"
+      <input id="q" placeholder="ابحث في المكتبة" value="${esc(state.q)}" enterkeyhint="search"
         oninput="state.q=this.value"
         onkeydown="if(event.key==='Enter'){event.preventDefault();doSearch();}">
       <button class="go" onclick="doSearch()">بحث</button>
@@ -1214,7 +1230,7 @@ function renderAdmin() {
     ${(a.usersList || []).length ? a.usersList.map(u => `<div class="ch-row">
       <span class="cnt">${new Date(u.last_seen * 1000).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${u.is_admin ? ' · 👑' : ''}</span>
       <span class="who" style="direction:ltr">${u.username ? '@' + esc(u.username) : '<span style="opacity:.6">بدون يوزر</span>'}</span>
-      <a class="who" style="color:var(--brand);font-weight:700;text-decoration:none" href="tg://user?id=${String(u.user_id).replace(/[^0-9]/g, '')}">${esc(u.first_name || 'مستخدم')} ‹</a>
+      <a class="who" style="color:var(--brand);font-weight:700;text-decoration:none" href="#" onclick="event.preventDefault();openExtLib('https://t.me/user?id=${String(u.user_id).replace(/[^0-9]/g, '')}')">${esc(u.first_name || 'مستخدم')} ‹</a>
     </div>`).join('') : '<div class="hint">لا أعضاء بعد.</div>'}
   </div>
 
