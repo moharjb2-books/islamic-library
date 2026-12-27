@@ -2059,7 +2059,9 @@ function cardListAudio(books) {
 function fileCaption(file, env) {
   let name = String((file && (file.file_name || file.title)) || '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
   const ext = String((file && file.ext) || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (ext && !new RegExp('\\.' + ext + '$', 'i').test(name)) name += '.' + ext;
+  // The stored name often already ends with its own extension (x.mp3) while
+  // file.ext says mpeg/mp4: never append a second one (x.mp3.mpeg).
+  if (ext && !/\.[a-z0-9]{1,5}$/i.test(name)) name += '.' + ext;
   return `📕 ${name}\n\n📚 @${env.BOT_USERNAME}`;
 }
 async function deliverFile(env, settings, chatId, file) {

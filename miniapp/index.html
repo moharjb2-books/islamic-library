@@ -273,7 +273,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-left: 6px; }
 .dot.g { background: var(--ok); } .dot.r { background: var(--danger); }
 .toast {
-  position: fixed; bottom: 90px; right: 50%; transform: translateX(50%);
+  position: fixed; top: 12px; right: 50%; transform: translateX(50%); max-width: 92vw; text-align: center;
   background: #2B1206; color: #FFF6EC; padding: 11px 22px; border-radius: 999px;
   font-size: 13.5px; z-index: 50; opacity: 0; transition: .25s; pointer-events: none;
 }
@@ -383,7 +383,8 @@ const safeUrl = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2200);
+  clearTimeout(window.__toastT);
+  window.__toastT = setTimeout(() => t.classList.remove('show'), 3600);
 }
 
 async function api(path, opts = {}) {
@@ -819,7 +820,7 @@ function audioFavsHtml() {
     + list.map(x => `<div class="card audiobook" onclick="openAudioBook(${x.id})">
         <div class="info"><h3>${esc(audioTitle(x.title) || 'كتاب صوتي')}</h3>
           <div class="tags"><span class="tag ext">صوتي</span></div>
-          <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${x.id})">تحميل</button><button class="dl act on" onclick="event.stopPropagation();toggleAudioFav(${x.id})">★المفضلة</button></div>
+          <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${x.id})">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareAudioBook(${x.id})">${SHARE_ICON}مشاركة</button><button class="dl act on" onclick="event.stopPropagation();toggleAudioFav(${x.id})">★المفضلة</button></div>
         </div>${coverHtml({ id: x.id, title: x.title, cover: '/cover/audio/' + x.id }, 'bc')}</div>`).join('')
     + `</div>`;
 }
@@ -1086,7 +1087,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227cc</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227dd</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
