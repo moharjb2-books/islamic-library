@@ -301,6 +301,12 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   .card:hover .acover.bc { transform: none; box-shadow: none; border-color: var(--line); }
   .card:hover .acover.bc img { object-fit: cover; }
 }
+/* غلاف صوتي: الصورة كاملة (contain) فوق خلفية مموّهة من نفس الصورة — مفيش قص */
+.acover.audiocover { background: #17171a; }
+.acover.audiocover .acbg { position: absolute; inset: -12px; background-size: cover; background-position: center;
+  filter: blur(12px) brightness(.55); opacity: .9; }
+.acover.audiocover img { object-fit: contain; z-index: 1; }
+.acover.audiocover .acglyph { z-index: 0; }
 /* معاينة الشاشة الكاملة (lightbox) عند الضغط على الغلاف */
 .lb { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.88);
   display: none; align-items: center; justify-content: center; padding: 18px; }
@@ -896,10 +902,18 @@ window.audioDownload = async function(id) {
   if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
 };
 
+function cleanTitle(t) {
+  // العناوين بتيجي من المصدر فيها # و _ ورموز مش مدعومة في الخط
+  let x = String(t || '');
+  x = x.replace(/[_]+/g, ' ').replace(/[#]+/g, ' ').replace(/[\uFFFD\u25A1\u25AF]/g, ' ');
+  x = x.replace(/\s*\|\s*/g, ' — ').replace(/\s{2,}/g, ' ').trim();
+  return x;
+}
 function coverHtml(b, cls) {
   const url = b && b.cover ? API + b.cover : '';
   const glyph = '<span class="acglyph">🎧</span>';
-  return `<div class="acover ${cls || ''}">${glyph}`
+  const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
+  return `<div class="acover audiocover ${cls || ''}">${bg}${glyph}`
     + (url ? `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.remove()">` : '')
     + `</div>`;
 }
@@ -913,8 +927,8 @@ function audioBookCard(b) {
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
     ${coverHtml(b, 'big')}
     <div class="info">
-      <h3>${esc(b.title)}</h3>
-      ${b.author ? `<div class="fname">🎙 ${esc(b.author)}</div>` : ''}
+      <h3>${esc(cleanTitle(b.title))}</h3>
+      ${b.author ? `<div class="fname">🎙 ${esc(cleanTitle(b.author))}</div>` : ''}
       <div class="fsize">${meta}</div>
       <div class="tags"><span class="tag ext">صوتي</span>${b.size ? `<span class="tag size" dir="ltr">${esc(b.size)}</span>` : ''}</div>
     </div>
@@ -993,7 +1007,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227e</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227f</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
