@@ -538,8 +538,16 @@ window.download = function(id, direct) {
 window.shareAudioBook = async function(id) {
   const b = (state.audio && (state.audio.books || []).find(x => x.id === id))
     || (state.audioBook && state.audioBook.book && state.audioBook.book.id === id ? state.audioBook.book : null);
-  const title = (b && b.title) ? cleanTitleText(b.title) : 'كتاب صوتي من المكتبة الإسلامية';
-  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=a_' + id;
+  const title = (b && b.title) ? audioTitle(b.title) : 'كتاب صوتي من المكتبة الإسلامية';
+  // رابط المشاركة لازم يوصّل ملف فعلي: dl_<fileId> هو المسار المجرَّب،
+  // فبنجيب أول ملف في الكتاب وبنشارك رابطه.
+  let fid = 0;
+  try {
+    const r = await api('/api/audio/book?id=' + id);
+    const f0 = (r && r.files && r.files[0]) || null;
+    if (f0 && f0.id) fid = f0.id;
+  } catch (e) {}
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_' + (fid || id);
   if (navigator.share) { try { await navigator.share({ title: title, text: title + '\n' + url, url: url }); return; } catch (e) {} }
   try { await navigator.clipboard.writeText(url); toast('اتنسخ الرابط — ابعته لأي حد'); } catch (e) { toast(url); }
 };
@@ -1067,7 +1075,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227u</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227v</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }

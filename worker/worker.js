@@ -2415,6 +2415,36 @@ async function handleUpdate(env, update, ctx2) {
         });
         return;
       }
+      // Share link for an audiobook: /start a_<bookId> — deliver the book's files.
+      if (param.startsWith('a_')) {
+        const aid = parseInt(param.slice(2), 10);
+        if (Number.isFinite(aid) && aid > 0) {
+          let book = extraBook(aid) || (await kvAudioBook(env, aid));
+          let afiles = book ? (book.files || []) : [];
+          if (!book) {
+            try {
+              const ob = await env.DB.prepare('SELECT * FROM audio_books WHERE id = ?').bind(aid).first();
+              if (ob) {
+                book = ob;
+                const ofs = await env.DB.prepare('SELECT * FROM audio_files WHERE book_id = ? ORDER BY ord, id').bind(aid).all();
+                afiles = ofs.results || [];
+              }
+            } catch (e) { snapNote(); }
+          }
+          if (book && afiles.length) {
+            await tg(env, 'sendMessage', {
+              chat_id: chatId,
+              text: '🎧 ' + String(book.title || 'كتاب صوتي').slice(0, 120) + '\n\n' + afiles.length + ' ملف — جاري الإرسال:',
+            });
+            for (const f of afiles.slice(0, 12)) {
+              try { await deliverAudio(env, settings, chatId, f); } catch (e) {}
+            }
+            return;
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الكتاب الصوتي مش موجود دلوقتي.' });
+          return;
+        }
+      }
       // Deep link delivery: /start dl_<id> or /start book_<id> (share links)
       if (param.startsWith('dl_') || param.startsWith('book_')) {
         const id = parseInt(param.replace(/^(dl_|book_)/, ''), 10);
@@ -4868,7 +4898,7 @@ async function handleFetch(request, env, ctx) {
 
     if (request.method === 'OPTIONS') return json({ ok: true }, 200);
 
-    if (path === '/health') return json({ ok: true, service: 'islamic-library' }, 200, false);
+    if (path === '/health') return json({ ok: true, service: 'islamic-library', build: 'u-20261227' }, 200, false);
 
     // Direct download: streams the file straight from Telegram (Bot API getFile)
     // so a tap on "تحميل" saves it without opening the bot. The Bot API cannot
