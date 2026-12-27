@@ -519,7 +519,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id})"><img src="${API}/cover/book/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id})"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -813,7 +813,7 @@ function audioFavsHtml() {
         <div class="info"><h3>${esc(cleanTitle(x.title))}</h3>
           <div class="tags"><span class="tag ext">صوتي</span></div>
           <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${x.id})">تحميل</button><button class="dl act on" onclick="event.stopPropagation();toggleAudioFav(${x.id})">★المفضلة</button></div>
-        </div>${coverHtml({ id: x.id, title: x.title, cover: '/cover/audio/' + x.id }, 'bc')}</div>`).join('')
+        </div>${coverHtml({ id: x.id, title: x.title, cover: '/cover/' + x.id }, 'bc')}</div>`).join('')
     + `</div>`;
 }
 function resultsHtml() {
@@ -949,7 +949,7 @@ function cleanTitleText(t) {
   return x;
 }
 function coverHtml(b, cls) {
-  const url = b && b.cover ? API + b.cover : (b && b.id ? API + '/cover/audio/' + b.id : '');
+  const url = b && b.cover ? API + b.cover : (b && b.id ? API + '/cover/' + b.id : '');
   const glyph = '<span class="acglyph">🎧</span>';
   const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
   let raw = cleanTitle(b && b.title) || 'كتاب صوتي';
@@ -1062,7 +1062,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227r</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227s</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }

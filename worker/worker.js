@@ -4881,20 +4881,20 @@ async function handleFetch(request, env, ctx) {
       const wantAudio = path.startsWith('/cover/audio/');
       const sid = parseInt(path.split('/').pop(), 10);
       if (!Number.isFinite(sid) || sid <= 0) return new Response('', { status: 404 });
-      let kind = '';
       try {
         const stub = await coverDo(env);
         if (stub) {
-          const kr = await stub.fetch('https://fav/cover-kind?id=' + sid);
-          const kj = await kr.json().catch(() => ({}));
-          if (kj && kj.has) kind = String(kj.kind || '');
+          const r2 = await stub.fetch('https://fav/img/' + sid);
+          if (r2.ok) {
+            const kind2 = String(r2.headers.get('x-kind') || '');
+            const okKind = wantAudio ? (kind2 === 'audio') : (kind2 !== 'audio');
+            if (okKind) {
+              return new Response(r2.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400', 'x-robots-tag': 'noindex' } });
+            }
+          }
         }
-      } catch (e) { kind = ''; }
-      const ok = wantAudio ? (kind === 'audio') : (kind === 'book');
-      if (!ok) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
-      const stored2 = await coverGet(env, sid);
-      if (stored2) return stored2;
-      return new Response('', { status: 404 });
+      } catch (e) { /* fall through */ }
+      return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
     }
 
     if (path.startsWith('/cover/')) {
