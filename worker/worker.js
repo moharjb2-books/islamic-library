@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261227r';
+const APP_VERSION = '20261227kk';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -3512,17 +3512,10 @@ async function handleApi(env, request, path, ctx2) {
       try { row = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { row = null; }
     }
     if (!row) return json({ error: 'not_found' }, 404);
-    // A file already delivered to this chat is not sent again: a retry or a
-    // double tap would otherwise leave the same book in the chat twice.
-    const sentKey = `sent:${user.id}:${aid}`;
-    const prevSent = await kvGet(env, sentKey);
-    if (prevSent && prevSent.at) {
-      return json({ ok: true, copied: true, already_sent: true, link: publicAudioFile(row).link });
-    }
     try {
       const r = await deliverAudio(env, settings, user.id, row);
       const copied = Boolean(r && r.ok && r.delivered && r.delivered !== 'link');
-      if (copied && env.AUDIO_KV) {
+      if (false) {   // منع التكرار اتشال بأمر المالك
         const mid = (r.result && r.result.message_id) || 0;
         const val = { msg: mid, at: Date.now() };
         if (r.fileId) val.file_id = r.fileId;

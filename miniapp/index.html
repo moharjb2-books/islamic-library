@@ -363,7 +363,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261227jj';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261227kk';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -547,7 +547,6 @@ window.download = function(id, direct) {
   api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 })
     .then(r => {
       if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
-      else if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
       else { toast('وصل الملف في المحادثة مع البوت 📤'); saveHistory(id, f, 'book'); }
     })
     .catch(() => toast('تعذّر الإرسال، جرّب تاني.'))
@@ -567,8 +566,13 @@ window.shareAudioBook = async function(id) {
     if (f0 && f0.id) fid = f0.id;
   } catch (e) {}
   const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=adl_' + (fid || id);
+  // داخل تليجرام ويب navigator.share بيرجع بلا نتيجة أحيانًا: ننسخ الأول
+  // ونقول للمستخدم، وبعدها نجرّب شيت المشاركة لو موجود.
+  let copied = false;
+  try { await navigator.clipboard.writeText(url); copied = true; } catch (e) { copied = false; }
+  if (copied) toast('اتنسخ رابط الكتاب الصوتي — ابعته لأي حد');
   if (navigator.share) { try { await navigator.share({ title: title, text: title + '\n' + url, url: url }); return; } catch (e) {} }
-  try { await navigator.clipboard.writeText(url); toast('اتنسخ الرابط — ابعته لأي حد'); } catch (e) { toast(url); }
+  if (!copied) { try { const ta=document.createElement('textarea'); ta.value=url; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); toast('اتنسخ الرابط — ابعته لأي حد'); } catch (e2) { toast(url); } }
 };
 window.shareBook = async function(id) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
@@ -994,8 +998,7 @@ window.audioDownload = async function(id) {
   toast('بنبعت الملف للمحادثة…');
   try {
     const r = await api('/api/audio/send', { method: 'POST', data: { file_id: id }, timeout: 60000 });
-    if (r && r.already_sent) toast('الملف ده اتبعت قبل كده — موجود فوق في المحادثة');
-    else if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
+    if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
     else {
       toast('وصل الملف في المحادثة مع البوت 📤');
       const bk = state.audioBook && state.audioBook.book;
@@ -1086,14 +1089,15 @@ function audioFileRow(f) {
   // رقم الجزء بيتعرض في الشارة، فممنوع يتكرر في أول العنوان
   // رقم الجزء بيتشال بس لو واقف لوحده (بعده مسافة/شرطة/نقطة أو آخر النص).
   // قبل كده كان بياكل أول رقم من العنوان: «10 فوائد» → «0 فوائد».
-  const ordN = String(Number(f.ord) + 1);
+  const ordShown = Number(f.ord) > 0 ? Number(f.ord) : 1;
+  const ordN = String(ordShown);
   const ordAr = ordN.replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
   main = main.replace(new RegExp('^\\s*(?:' + ordN + '|' + ordAr + ')(?=\\s|$|[-–—\\.\\)])\\s*[-–—\\.\\)]?\\s*'), '').trim() || main;
   const sub = (f.descr && f.title && f.title !== f.descr) ? f.title : '';
   const meta = metaHtml([f.performer ? '🎙 ' + f.performer : '', f.dur_text || '', f.size || '']);
   return `<div class="card afile">
     <div class="info">
-      <h3><span class="aord">${esc(String(f.ord + 1))}</span> ${esc(main)}</h3>
+      <h3><span class="aord">${esc(String(ordShown))}</span> ${esc(main)}</h3>
       ${sub ? `<div class="ab-desc">${esc(sub)}</div>` : ''}
       <div class="fname">${meta}</div>
       ${f.link ? `<button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>`
