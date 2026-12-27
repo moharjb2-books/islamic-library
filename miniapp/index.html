@@ -289,7 +289,21 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover .acglyph { opacity: .55; }
 .acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .acover.big { width: 112px; height: 150px; font-size: 40px; border-radius: 14px; }
-.acover.bc { width: 76px; height: 102px; border-radius: 8px; }
+.acover.bc { width: 76px; height: 102px; border-radius: 8px;
+  transform-origin: center center; transition: transform .18s ease, box-shadow .18s ease; will-change: transform; }
+/* الحوم على كارت الكتاب: الغلاف يكبر ويظهر كامل، والباقي مايتحركش (transform فقط) */
+.card { position: relative; }
+.card:hover .acover.bc, .acover.bc.zoom {
+  transform: scale(1.2); z-index: 6; box-shadow: 0 10px 24px rgba(0,0,0,.28);
+  border-color: var(--accent, #AE1220);
+}
+.card:hover .acover.bc img, .acover.bc.zoom img { object-fit: contain; background: var(--panel2); }
+/* على الموبايل مفيش hover: التكبير باللمس بس */
+@media (hover: none) {
+  .card:hover .acover.bc { transform: none; box-shadow: none; border-color: var(--line); }
+  .card:hover .acover.bc img { object-fit: cover; }
+  .acover.bc.zoom { transform: scale(1.35); }
+}
 .ab-head { display: flex; gap: 14px; align-items: flex-start; padding: 18px 16px 6px; }
 .ab-head h2 { font-size: 19px; line-height: 1.45; margin-bottom: 4px; }
 .ab-head .author { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
@@ -428,6 +442,26 @@ function coverSvg(title, id) {
     + txt + `</svg>`;
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
+// لمسة واحدة على الغلاف في الموبايل تكبّره، والتانية تفتح الكتاب.
+// على الديسكتوب الكارت بيتكبّر بالحوم، والضغطة بتفتح الكتاب على طول.
+window.coverTap = function(ev, id) {
+  const el = ev.currentTarget;
+  const touch = window.matchMedia('(hover: none)').matches;
+  if (touch && !el.classList.contains('zoom')) {
+    document.querySelectorAll('.acover.zoom').forEach(function(x) { if (x !== el) x.classList.remove('zoom'); });
+    el.classList.add('zoom');
+    ev.preventDefault(); ev.stopPropagation();
+    return;
+  }
+  el.classList.remove('zoom');
+  download(id, true);
+};
+document.addEventListener('click', function(e) {
+  if (!e.target.closest || !e.target.closest('.acover')) {
+    document.querySelectorAll('.acover.zoom').forEach(function(x) { x.classList.remove('zoom'); });
+  }
+}, true);
+
 window.coverFallback = function(img) {
   const t = img.getAttribute('data-t') || '';
   const id = Number(img.getAttribute('data-id') || 0);
@@ -450,7 +484,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="coverTap(event, ${f.id})"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -942,7 +976,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261226z2</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227a</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }

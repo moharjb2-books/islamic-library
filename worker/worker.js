@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261226p1';
+const APP_VERSION = '20261227a';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -76,7 +76,14 @@ const SCHEMA = [
     sent INTEGER DEFAULT 0,
     failed INTEGER DEFAULT 0,
     blocked INTEGER DEFAULT 0,
+    err_tally TEXT DEFAULT '',
     created_at INTEGER DEFAULT (unixepoch())
+  )`,
+  `CREATE TABLE IF NOT EXISTS broadcast_sent (
+    bid INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    sent_at INTEGER DEFAULT (unixepoch()),
+    PRIMARY KEY (bid, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS searches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1411,7 +1418,7 @@ async function trackUser(env, from) {
   try {
     await env.DB.prepare(
       `INSERT INTO users(user_id, first_name, username, last_seen) VALUES(?,?,?,unixepoch())
-       ON CONFLICT(user_id) DO UPDATE SET first_name=excluded.first_name, username=excluded.username, last_seen=unixepoch()`
+       ON CONFLICT(user_id) DO UPDATE SET first_name=excluded.first_name, username=excluded.username, last_seen=unixepoch(), blocked=0`
     ).bind(from.id, from.first_name || '', from.username || '').run();
   } catch (e) { snapNote(); }  // a capped DB must never kill the bot's reply path
 }
@@ -2057,6 +2064,26 @@ function fileCaption(file, env) {
 }
 async function deliverFile(env, settings, chatId, file) {
   const protect = settings.protect_content === '1';
+  // A book that lives in the storage channel is always delivered by copying the
+  // channel message: its old file_id (if any) belongs to a previous bot, and
+  // falling through to the source-channel link is what opened Telegram X.
+  const storedRow = String(file.channel || '') === '6015972238' && Number(file.message_id || 0) > 0;
+  if (storedRow) {
+    // A channel id stored as plain digits is the -100… supergroup id without
+    // its prefix: Telegram only accepts the full form.
+    const from0 = String(file.channel).startsWith('-') ? String(file.channel) : ('-100' + String(file.channel));
+    const r0 = await tg(env, 'copyMessage', {
+      chat_id: chatId, from_chat_id: from0,
+      message_id: Number(file.message_id), protect_content: protect,
+    });
+    if (r0 && r0.ok) {
+      try {
+        const mid0 = r0.result && r0.result.message_id;
+        if (mid0) await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: mid0, caption: fileCaption(file, env) });
+      } catch (e) {}
+      return r0;
+    }
+  }
   if (file.file_id) {
     const r = await tg(env, 'sendDocument', {
       chat_id: chatId, document: file.file_id,
@@ -2069,7 +2096,8 @@ async function deliverFile(env, settings, chatId, file) {
     // instead of failing the download.
   }
   if (file.delivery === 'copy' && file.channel && file.message_id) {
-    const fromChat = String(file.channel).startsWith('-') ? String(file.channel) : '@' + file.channel;
+    const fromChat = String(file.channel).startsWith('-') ? String(file.channel)
+      : (/^\d+$/.test(String(file.channel)) ? '-100' + String(file.channel) : '@' + file.channel);
     const r = await tg(env, 'copyMessage', {
       chat_id: chatId, from_chat_id: fromChat,
       message_id: file.message_id, protect_content: protect,
@@ -3089,31 +3117,58 @@ async function sendBroadcastTo(env, b, userId) {
   return tg(env, m, { chat_id: userId, [b.kind]: b.file_id, caption: b.text || undefined });
 }
 
-async function runBroadcastChunk(env, bid, maxPerRun = 700) {
+async function runBroadcastChunk(env, bid, maxPerRun = 25) {
   const b = await env.DB.prepare('SELECT * FROM broadcasts WHERE id = ?').bind(bid).first();
   if (!b || !['pending', 'sending'].includes(b.status)) return;
   await env.DB.prepare("UPDATE broadcasts SET status = 'sending' WHERE id = ?").bind(bid).run();
+  // Never send the same broadcast twice to the same person: every success is
+  // recorded in broadcast_sent and excluded here, so a resumed or repeated run
+  // only reaches people who have not had this broadcast yet.
   const rows = await env.DB.prepare(
-    'SELECT user_id FROM users WHERE blocked = 0 AND user_id > ? ORDER BY user_id LIMIT ?'
-  ).bind(b.cursor || 0, maxPerRun).all();
+    'SELECT u.user_id FROM users u WHERE u.blocked = 0 AND u.user_id > ? AND NOT EXISTS (SELECT 1 FROM broadcast_sent s WHERE s.bid = ? AND s.user_id = u.user_id) ORDER BY u.user_id LIMIT ?'
+  ).bind(b.cursor || 0, bid, maxPerRun).all();
   const users = rows.results || [];
   let sent = 0, failed = 0, blocked = 0, lastId = b.cursor || 0;
+  const errs = {};
   for (const u of users) {
     lastId = u.user_id;
     try {
-      const r = await sendBroadcastTo(env, b, u.user_id);
-      if (r && r.ok) sent++;
-      else if (r && r.error_code === 403) {
+      let r = await sendBroadcastTo(env, b, u.user_id);
+      // 429 is temporary: wait what Telegram asks (capped) and try this user once more.
+      if (r && r.error_code === 429) {
+        const wait = Math.min(Number((r.parameters || {}).retry_after) || 3, 10);
+        await new Promise(res => setTimeout(res, wait * 1000));
+        r = await sendBroadcastTo(env, b, u.user_id);
+      }
+      if (r && r.ok) {
+        sent++;
+        await env.DB.prepare('INSERT OR IGNORE INTO broadcast_sent(bid, user_id) VALUES(?,?)').bind(bid, u.user_id).run();
+      } else if (r && (r.error_code === 403 || r.error_code === 400)) {
+        // 403: the user blocked the bot. 400: "chat not found" — a user row who
+        // never opened a chat with the bot; Telegram refuses every send until
+        // they do. Both are undeliverable, so flag them instead of retrying
+        // forever. /start clears the flag when the person opens the bot.
         blocked++;
         await env.DB.prepare('UPDATE users SET blocked = 1 WHERE user_id = ?').bind(u.user_id).run();
-      } else failed++;
-    } catch (e) { failed++; }
+        const k = 'b' + (r.error_code || 0) + ':' + String(r.description || '').slice(0, 60);
+        errs[k] = (errs[k] || 0) + 1;
+      } else {
+        failed++;
+        const k = 'e' + ((r && r.error_code) || 0) + ':' + String((r && r.description) || 'no-response').slice(0, 60);
+        errs[k] = (errs[k] || 0) + 1;
+      }
+    } catch (e) {
+      failed++;
+      const k = 'throw:' + String((e && e.message) || e).slice(0, 60);
+      errs[k] = (errs[k] || 0) + 1;
+    }
     await new Promise(res => setTimeout(res, 45)); // ~22 msg/s, under Telegram limits
   }
   const done = users.length < maxPerRun;
+  const tally = JSON.stringify(errs);
   await env.DB.prepare(
-    'UPDATE broadcasts SET cursor = ?, sent = sent + ?, failed = failed + ?, blocked = blocked + ?, status = ? WHERE id = ?'
-  ).bind(lastId, sent, failed, blocked, done ? 'done' : 'sending', bid).run();
+    'UPDATE broadcasts SET cursor = ?, sent = sent + ?, failed = failed + ?, blocked = blocked + ?, status = ?, err_tally = ? WHERE id = ?'
+  ).bind(lastId, sent, failed, blocked, done ? 'done' : 'sending', tally, bid).run();
   if (done) {
     const b2 = await env.DB.prepare('SELECT * FROM broadcasts WHERE id = ?').bind(bid).first();
     await tg(env, 'sendMessage', {
@@ -3446,7 +3501,8 @@ async function handleApi(env, request, path, ctx2) {
       // it is a member of that channel; when it is not, the post link is what
       // the user can still open.
       const link = fresh.stored ? '' : 'https://t.me/' + fresh.channel + '/' + fresh.msg;
-      const fromChat = String(fresh.channel).startsWith('-') ? fresh.channel : '@' + fresh.channel;
+      const fromChat = String(fresh.channel).startsWith('-') ? String(fresh.channel)
+        : (/^\d+$/.test(String(fresh.channel)) ? '-100' + String(fresh.channel) : '@' + fresh.channel);
       try {
         const r = await tg(env, 'copyMessage', { chat_id: user.id, from_chat_id: fromChat, message_id: fresh.msg });
         if (r && r.ok) return json({ ok: true, copied: true, link });
@@ -3485,6 +3541,10 @@ async function handleApi(env, request, path, ctx2) {
       // nothing is overwritten, and the old list is merged in later.
       let obj = null;
       try { const row = await getFileById(env, fid); if (row) obj = publicFile(row); } catch (e) { obj = null; }
+      // Books added to the bundle after the snapshot live only in RECENT_FILES:
+      // without this lookup a favourite of a new book is saved as a bare id and
+      // shows up in the list with no title.
+      if (!obj && fid >= NEW_BASE) { const fresh = recentById(fid); if (fresh) obj = publicFile(Object.assign({ delivery: 'copy' }, fresh)); }
       if (!obj) obj = { id: fid };
       obj.at = Date.now();
       if (body.on) await favAddOne(env, user.id, obj);
@@ -3496,6 +3556,7 @@ async function handleApi(env, request, path, ctx2) {
       if (!list.some(x => x && x.id === fid)) {
         let obj = null;
         try { const row = await getFileById(env, fid); if (row) obj = publicFile(row); } catch (e) { obj = null; }
+        if (!obj && fid >= NEW_BASE) { const fresh = recentById(fid); if (fresh) obj = publicFile(Object.assign({ delivery: 'copy' }, fresh)); }
         if (!obj) obj = { id: fid };
         obj.at = Date.now();
         list.unshift(obj);
@@ -3881,7 +3942,10 @@ function recentMatches(q, ext, perPage) {
     }
     hits.push({ i, d: Number(r.d) || 0, s: score });
   }
-  hits.sort((a, b) => b.s - a.s || b.d - a.d || b.i - a.i);
+  // Latest = discovery order, not the source post date: a book copied today
+  // from a post written weeks ago is still the newest thing in the library,
+  // and sorting by the post date buried it under everything else.
+  hits.sort((a, b) => b.s - a.s || b.i - a.i);
   return hits.slice(0, perPage).map(h => recentFile(h.i));
 }
 
@@ -4007,6 +4071,10 @@ function publicFile(f) {
     size_bytes: f.size_bytes, size: fmtSize(f.size_bytes),
     channel: f.channel, link: f.link,
     deliverable: Boolean(f.file_id) || f.delivery === 'copy',
+    // A book that lives in the storage channel is delivered by the bot only:
+    // /d/<id> can just redirect to a t.me deep link, which leaves the app.
+    // The app needs to see that, or a tap on download opens Telegram X.
+    delivery: f.delivery || (String(f.channel || '') === '6015972238' ? 'copy' : ''),
     bot: null,
   };
 }
@@ -4262,7 +4330,9 @@ function publicAudioBook(b) {
     size_bytes: Number(b.total_size) || 0,
     size: fmtSize(Number(b.total_size) || 0),
     duration: dur,
-    dur_text: fmtDur(dur),
+    // Some source files carry no duration metadata at all (neither in the
+    // catalog nor in the channel message). Show nothing rather than "0:00".
+    dur_text: dur ? fmtDur(dur) : '',
     date: b.date || '',
     cover: audioCoverUrl(b),
   };
@@ -4698,7 +4768,7 @@ export default {
         const rows = await withTimeout(env.DB.prepare(
           "SELECT id FROM broadcasts WHERE status IN ('pending','sending') ORDER BY id LIMIT 3"
         ).all(), 3000);
-        for (const r of rows.results || []) ctx.waitUntil(runBroadcastChunk(env, r.id));
+        for (const r of rows.results || []) ctx.waitUntil(runBroadcastChunk(env, r.id, 25));
         if (new Date().getUTCMinutes() % 30 === 0) ctx.waitUntil(recheckMemberships(env));
         if (new Date().getUTCMinutes() % 10 === 3) ctx.waitUntil(retryPendingExports(env).catch(() => {}));
         ctx.waitUntil(drainIngestRetry(env).catch(() => {}));
@@ -4905,6 +4975,17 @@ async function handleFetch(request, env, ctx) {
       if (!Number.isFinite(did) || did <= 0) return Response.redirect(botDeep, 302);
       let row = null;
       try { row = await getFileById(env, did); } catch (e) { row = null; }
+      // A storage-channel book has no Bot API file_id: the only way to hand it
+      // over is the bot copying it into the chat. Never bounce the user into a
+      // t.me deep link (that opens Telegram X instead of delivering the file).
+      const storageBook = did >= NEW_BASE || (row && String(row.channel || '') === '6015972238');
+      if (storageBook) {
+        // There is no user identity on this route, so it cannot send anything
+        // itself. Say where the file comes from instead of bouncing the tap
+        // into another app.
+        return new Response('الملف بيتبعت من البوت جوه المحادثة — ارجع للبوت واضغط تحميل.', {
+          status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+      }
       if (!row || !row.file_id) return Response.redirect(botDeep, 302);
       if (Number(row.size_bytes || 0) > 19 * 1024 * 1024) return Response.redirect(botDeep, 302);
       const gf = await tg(env, 'getFile', { file_id: row.file_id });
