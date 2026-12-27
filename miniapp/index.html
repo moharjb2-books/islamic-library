@@ -147,7 +147,9 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 }
 
 /* ---------- chips ---------- */
-.chips { box-sizing: border-box; max-width: 100%; display: flex; gap: 8px; padding: 12px 16px 4px; flex-wrap: wrap; overflow: visible; }
+.chips { box-sizing: border-box; max-width: 100%; display: flex; gap: 7px; padding: 12px 16px 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-padding-inline-start: 16px; }
+.chips::-webkit-scrollbar { display: none; }
+.chips .chip { font-size: 12.5px; padding: 7px 12px; }
 .chips .chip { flex: 0 0 auto; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
@@ -316,7 +318,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover.audiocover.landscape img, .acover.audiocover.landscape .acbg { display: none; }
 .acover.audiocover.fill img { object-fit: cover; }   /* الغلاف الطولي يملأ الإطار */
 .acover.audiocover .adesign .ad-t { color: #fff; font-size: 12px; font-weight: 700; line-height: 1.3; flex: 0 0 auto; min-height: 0;
-  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; max-height: 100%;
+  display: block; overflow: hidden; max-height: 100%;
   overflow-wrap: break-word; word-break: normal; hyphens: none; }
 .acover.audiocover .adesign .ad-a { color: #f3d9a6; font-size: 10.5px; line-height: 1.3; }
 .acover.audiocover .adesign .ad-m { color: #e8c98d; font-size: 15px; }
@@ -361,7 +363,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261227hh';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261227ii';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -1026,7 +1028,7 @@ function coverHtml(b, cls) {
   // مفيش قص بالنقاط: العنوان بياخد ٤ سطور والخط بيصغر لحد ما يدخل
   const t = esc(raw);
   const a = esc(cleanTitleText(b && b.author) || '');
-  const fs = raw.length > 90 ? 6.6 : raw.length > 70 ? 7.2 : raw.length > 55 ? 7.8 : raw.length > 40 ? 8.4 : raw.length > 26 ? 9.2 : 10.5;
+  const fs = raw.length > 110 ? 5.8 : raw.length > 90 ? 6.2 : raw.length > 70 ? 6.8 : raw.length > 55 ? 7.4 : raw.length > 40 ? 8.2 : raw.length > 26 ? 9.2 : 10.5;
   const showGlyph = raw.length <= 30;
   const design = `<div class="adesign">${showGlyph ? '<span class="ad-m">🎧</span>' : ''}<span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
