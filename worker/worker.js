@@ -4889,46 +4889,7 @@ async function d1Counts(env) {
   return v;
 }
 
-async function handleFetch(request, env, ctx) {
-    if (env.SNAPSHOT_BASE) SNAP_BASE = env.SNAPSHOT_BASE;
-    // Migrate off the reply path: never block a webhook ack or an API answer on DDL.
-    defer(ctx, migrate(env).then(() => {}, (e) => { snapNote(); }));
-    const url = new URL(request.url);
-    const path = url.pathname;
-
-    if (request.method === 'OPTIONS') return json({ ok: true }, 200);
-
-    if (path === '/health') return json({ ok: true, service: 'islamic-library', build: 'u-20261227' }, 200, false);
-
-    // Direct download: streams the file straight from Telegram (Bot API getFile)
-    // so a tap on "تحميل" saves it without opening the bot. The Bot API cannot
-    // download files over 20 MB, so bigger ones fall back to the bot deep link.
-    // Book covers: the photo lives in the source channel. The bot cannot read an
-    // old channel post, so the cover's file_id is recorded once by the ingest
-    // (scripts/audio_covers.py) and served from here, cached at the edge.
-    if (path.startsWith('/cover/audio/') || path.startsWith('/cover/book/')) {
-      // مساحتان منفصلتان: غلاف الصوتي لا يُخدم لكارت كتاب والعكس.
-      const wantAudio = path.startsWith('/cover/audio/');
-      const sid = parseInt(path.split('/').pop(), 10);
-      if (!Number.isFinite(sid) || sid <= 0) return new Response('', { status: 404 });
-      try {
-        const stub = await coverDo(env);
-        if (stub) {
-          const r2 = await stub.fetch('https://fav/img/' + sid);
-          if (r2.ok) {
-            const kind2 = String(r2.headers.get('x-kind') || '');
-            const okKind = wantAudio ? (kind2 === 'audio') : (kind2 !== 'audio');
-            if (okKind) {
-              return new Response(r2.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400', 'x-robots-tag': 'noindex' } });
-            }
-          }
-        }
-      } catch (e) { /* fall through */ }
-      return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
-    }
-
-    if (path.startsWith('/cover/')) {
-      const bid = parseInt(path.slice(7), 10);
+async function coverServe(env, ctx, bid) {
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
       // A real cover collected from the book itself (first page) or from the
       // source post's photo wins over anything generated.
@@ -5018,6 +4979,47 @@ async function handleFetch(request, env, ctx) {
       });
       try { ctx.waitUntil(caches.default.put(ck, res.clone())); } catch (e) {}
       return res;
+    
+}
+
+async function handleFetch(request, env, ctx) {
+    if (env.SNAPSHOT_BASE) SNAP_BASE = env.SNAPSHOT_BASE;
+    // Migrate off the reply path: never block a webhook ack or an API answer on DDL.
+    defer(ctx, migrate(env).then(() => {}, (e) => { snapNote(); }));
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (request.method === 'OPTIONS') return json({ ok: true }, 200);
+
+    if (path === '/health') return json({ ok: true, service: 'islamic-library', build: 'u-20261227' }, 200, false);
+
+    // Direct download: streams the file straight from Telegram (Bot API getFile)
+    // so a tap on "تحميل" saves it without opening the bot. The Bot API cannot
+    // download files over 20 MB, so bigger ones fall back to the bot deep link.
+    // Book covers: the photo lives in the source channel. The bot cannot read an
+    // old channel post, so the cover's file_id is recorded once by the ingest
+    // (scripts/audio_covers.py) and served from here, cached at the edge.
+    if (path.startsWith('/cover/audio/') || path.startsWith('/cover/book/')) {
+      // مساحتان منفصلتان لنفس الرقم: غلاف الصوتي مش غلاف الكتاب.
+      const wantAudio = path.startsWith('/cover/audio/');
+      const sid = parseInt(path.split('/').pop(), 10);
+      if (!Number.isFinite(sid) || sid <= 0) return new Response('', { status: 404 });
+      let isAudio = false;
+      try {
+        if (await kvAudioMeta(env, sid)) isAudio = true;
+        else {
+          const ar = await env.DB.prepare('SELECT 1 AS x FROM audio_books WHERE id = ?').bind(sid).first();
+          isAudio = !!ar;
+        }
+      } catch (e) { isAudio = false; }
+      if (wantAudio !== isAudio) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
+      return coverServe(env, ctx, sid);
+    }
+
+    if (path.startsWith('/cover/')) {
+      const bid0 = parseInt(path.slice(7), 10);
+      if (!Number.isFinite(bid0) || bid0 <= 0) return new Response('', { status: 404 });
+      return coverServe(env, ctx, bid0);
     }
 
     if (path.startsWith('/d/')) {

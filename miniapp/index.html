@@ -482,11 +482,12 @@ function ensureLb() {
   }
   return lbEl;
 }
-window.openCoverLb = function(ev, id) {
+window.openCoverLb = function(ev, id, kind) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
   hideCvp();
   const lb = ensureLb();
-  lb.querySelector('img').src = API + '/cover/' + id;
+  // مساحة الغلاف حسب نوع العنصر: كتاب أو صوتي (الرقم ممكن يكون مشترك)
+  lb.querySelector('img').src = API + '/cover/' + (kind === 'audio' ? 'audio/' : 'book/') + id;
   lb.classList.add('on');
   document.body.style.overflow = 'hidden';
 };
@@ -519,7 +520,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id})"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${API}/cover/book/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -964,7 +965,7 @@ function audioTitle(t) {
   return raw;
 }
 function coverHtml(b, cls) {
-  const url = b && b.cover ? API + b.cover : (b && b.id ? API + '/cover/' + b.id : '');
+  const url = b && b.id ? API + '/cover/audio/' + b.id : (b && b.cover ? API + b.cover : '');
   const glyph = '<span class="acglyph">🎧</span>';
   const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
   const raw = audioTitle(b && b.title) || 'كتاب صوتي';
@@ -974,7 +975,7 @@ function coverHtml(b, cls) {
   const design = `<div class="adesign"><span class="ad-m">🎧</span><span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
   const onload = `if(this.naturalWidth>this.naturalHeight*1.15){this.parentNode.classList.add('landscape');}else{this.parentNode.classList.add('fill');}`;
-  return `<div class="acover audiocover ${cls || ''}" onclick="event.stopPropagation();openCoverLb(event, ${b && b.id ? b.id : 0})">${bg}${glyph}`
+  return `<div class="acover audiocover ${cls || ''}" onclick="event.stopPropagation();openCoverLb(event, ${b && b.id ? b.id : 0}, 'audio')">${bg}${glyph}`
     + (url ? `<img src="${esc(url)}" alt="" loading="lazy" onload="${onload}" onerror="this.parentNode.classList.add('landscape');this.remove()">` : '')
     + design + `</div>`;
 }
@@ -1075,7 +1076,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227v</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227w</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
