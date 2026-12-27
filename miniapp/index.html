@@ -570,6 +570,19 @@ function cleanTitle(f) {
   return String((f && (f.title || f.file_name)) || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ').trim();
 }
 
+function afavsLoad() {
+  try { return JSON.parse(localStorage.getItem('audio_favs') || '{}'); } catch (e) { return {}; }
+}
+function afavsSave(o) { try { localStorage.setItem('audio_favs', JSON.stringify(o)); } catch (e) {} }
+window.toggleAudioFav = function(id, title) {
+  const o = afavsLoad();
+  const on = !o[id];
+  if (on) o[id] = { id: id, title: String(title || ''), at: Date.now() };
+  else delete o[id];
+  afavsSave(o);
+  render();
+  toast(on ? 'أضيف إلى المفضلة ⭐' : 'أزيل من المفضلة');
+};
 window.toggleFav = async function(id) {
   const on = !state.favs[id];
   state.favs[id] = on;
@@ -777,10 +790,24 @@ function extCardsHtml() {
   return (state.external || []).map(extCardHtml).join('');
 }
 
+function audioFavsHtml() {
+  const o = afavsLoad();
+  const list = Object.values(o).sort((a, b) => (b.at || 0) - (a.at || 0));
+  if (!list.length) return '';
+  return `<div class="sec-head"><h2>⭐ كتب صوتية محفوظة</h2></div><div class="list">`
+    + list.map(x => `<div class="card audiobook" onclick="openAudioBook(${x.id})">
+        <div class="info"><h3>${esc(cleanTitle(x.title))}</h3>
+          <div class="tags"><span class="tag ext">صوتي</span></div>
+          <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${x.id})">تحميل</button><button class="dl act on" onclick="event.stopPropagation();toggleAudioFav(${x.id}, ${JSON.stringify(String(x.title || '')).replace(/</g,'\u003c')})">★المفضلة</button></div>
+        </div>${coverHtml({ id: x.id, title: x.title }, 'bc')}</div>`).join('')
+    + `</div>`;
+}
 function resultsHtml() {
   if (state.loading) return `<div class="spin">جارٍ البحث...</div>`;
   if (!state.items.length) {
     if (state.tab === 'favs' || state.favOnly) {
+      const af = audioFavsHtml();
+      if (af) return af;
       return `<div class="empty"><span class="big">⭐</span>لا توجد كتب محفوظة بعد.<br>اضغط ☆ على أي كتاب لحفظه هنا</div>`;
     }
     if (!state.q) {
@@ -931,7 +958,7 @@ function metaHtml(parts) {
 }
 
 function audioBookCard(b) {
-  const isFav = !!state.favs[b.id];
+  const isFav = !!afavsLoad()[b.id];
   const meta = metaHtml([b.files ? `${b.files.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '']);
   // نفس شكل كارت الـPDF بالحرف: نفس مقاس الغلاف ونفس ترتيب العنوان/الشارات/الأزرار
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
@@ -943,7 +970,7 @@ function audioBookCard(b) {
         ${b.dur_text ? `<span class="tag size" dir="ltr">${esc(b.dur_text)}</span>` : ''}
       </div>
       <div class="fsize">${meta}</div>
-      <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${b.id})">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareBook(${b.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="event.stopPropagation();toggleFav(${b.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
+      <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${b.id})">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareBook(${b.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="event.stopPropagation();toggleAudioFav(${b.id}, ${JSON.stringify(String(b.title || '')).replace(/</g,'\u003c')})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
     ${coverHtml(b, 'bc')}
   </div>`;
@@ -1021,7 +1048,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227n</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227p</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
