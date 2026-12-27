@@ -950,7 +950,7 @@ function renderAudioList() {
     : (a.q
       ? `<div class="empty"><span class="big">🔍</span>مفيش كتاب صوتي بالاسم ده.<br>جرّب كلمة تانية أو اسم القارئ.</div>`
       : `<div class="empty"><span class="big">🎧</span>قسم الكتب الصوتية بيتجهّز دلوقتي.<br>جرّب تاني بعد شوية.</div>`);
-  const sub = a.total ? `<span dir="rtl">${a.total.toLocaleString('ar-EG')} كتاب صوتي</span> — ملفات كاملة عند الطلب` : 'من قناة الكتب الصوتية';
+  const sub = a.total ? `${a.total.toLocaleString('ar-EG')} كتاب صوتي — ملفات كاملة عند الطلب` : 'من قناة الكتب الصوتية';
   const box = `<div class="asearch-wrap">
     <input class="asearch" type="search" inputmode="search" placeholder="ابحث في الصوتيات أو باسم القارئ" value="${esc(a.q || '')}" enterkeyhint="search"
       oninput="state.audio.q=this.value"
@@ -1014,7 +1014,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227h</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227i</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
