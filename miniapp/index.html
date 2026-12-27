@@ -924,14 +924,19 @@ function metaHtml(parts) {
 
 function audioBookCard(b) {
   const meta = metaHtml([b.files ? `${b.files.toLocaleString('ar-EG')} ملف` : '', b.dur_text || '']);
+  // نفس شكل كارت الـPDF بالحرف: نفس مقاس الغلاف ونفس ترتيب العنوان/الشارات/الأزرار
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
-    ${coverHtml(b, 'big')}
     <div class="info">
       <h3>${esc(cleanTitle(b.title))}</h3>
-      ${b.author ? `<div class="fname">🎙 ${esc(cleanTitle(b.author))}</div>` : ''}
+      <div class="tags">
+        <span class="tag ext">صوتي</span>
+        ${b.size ? `<span class="tag size" dir="ltr">${esc(b.size)}</span>` : ''}
+        ${b.dur_text ? `<span class="tag size" dir="ltr">${esc(b.dur_text)}</span>` : ''}
+      </div>
       <div class="fsize">${meta}</div>
-      <div class="tags"><span class="tag ext">صوتي</span>${b.size ? `<span class="tag size" dir="ltr">${esc(b.size)}</span>` : ''}</div>
+      <div class="actions"><button class="dl" onclick="event.stopPropagation();openAudioBook(${b.id})">استماع</button></div>
     </div>
+    ${coverHtml(b, 'bc')}
   </div>`;
 }
 
@@ -1007,7 +1012,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227f</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227g</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
