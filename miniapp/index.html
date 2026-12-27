@@ -969,7 +969,13 @@ function coverHtml(b, cls) {
   const url = b && b.id ? API + '/cover/audio/' + b.id : (b && b.cover ? API + b.cover : '');
   const glyph = '<span class="acglyph">🎧</span>';
   const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
-  const raw = audioTitle(b && b.title) || 'كتاب صوتي';
+  let raw = audioTitle(b && b.title) || 'كتاب صوتي';
+  // عنوان طويل: نقص عند آخر مسافة قبل 48 حرف (ممنوع كلمة تتقطع في نصها)
+  if (raw.length > 48) {
+    const cut = raw.slice(0, 48);
+    const sp = cut.lastIndexOf(' ');
+    raw = (sp > 24 ? cut.slice(0, sp) : cut).trim() + '…';
+  }
   const t = esc(raw);
   const a = esc(cleanTitleText(b && b.author) || '');
   const fs = raw.length > 55 ? 7.2 : raw.length > 40 ? 8 : raw.length > 26 ? 9 : 10.5;
@@ -1080,7 +1086,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227y</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227z</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
