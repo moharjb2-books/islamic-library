@@ -315,7 +315,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover.audiocover.landscape img, .acover.audiocover.landscape .acbg { display: none; }
 .acover.audiocover.fill img { object-fit: cover; }   /* الغلاف الطولي يملأ الإطار */
 .acover.audiocover .adesign .ad-t { color: #fff; font-size: 12px; font-weight: 700; line-height: 1.3; flex: 0 0 auto; min-height: 0;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; max-height: 100%;
   overflow-wrap: break-word; word-break: normal; hyphens: none; }
 .acover.audiocover .adesign .ad-a { color: #f3d9a6; font-size: 10.5px; line-height: 1.3; }
 .acover.audiocover .adesign .ad-m { color: #e8c98d; font-size: 15px; }
@@ -827,10 +827,11 @@ function audioFavsHtml() {
 }
 function resultsHtml() {
   if (state.loading) return `<div class="spin">جارٍ البحث...</div>`;
+  // المفضلة الصوتية بتظهر مع قائمة PDF المفضلة، مش بدلها
+  const afPre = (state.tab === 'favs' || state.favOnly) ? audioFavsHtml() : '';
   if (!state.items.length) {
     if (state.tab === 'favs' || state.favOnly) {
-      const af = audioFavsHtml();
-      if (af) return af;
+      if (afPre) return afPre;
       return `<div class="empty"><span class="big">⭐</span>لا توجد كتب محفوظة بعد.<br>اضغط ☆ على أي كتاب لحفظه هنا</div>`;
     }
     if (!state.q) {
@@ -855,7 +856,7 @@ function resultsHtml() {
   // no section headers, and the "load more" button stays below everything.
   // External sites only on the final page of results (user's rule).
   const extList = (state.q && !state.hasMore) ? extCardsHtml() : '';
-  let h = head + `<div class="list">${state.items.map(cardHtml).join('')}${extList}</div>`;
+  let h = afPre + head + `<div class="list">${state.items.map(cardHtml).join('')}${extList}</div>`;
   if (state.hasMore) h += `<button class="more-btn" id="moreBtn" onclick="loadMore()">${state.loadingMore ? 'جارٍ التحميل...' : 'عرض المزيد ⬇ (' + (state.items.length) + ' معروضة)'}</button>`;
   return h;
 }
@@ -971,7 +972,7 @@ function coverHtml(b, cls) {
   const raw = audioTitle(b && b.title) || 'كتاب صوتي';
   const t = esc(raw);
   const a = esc(cleanTitleText(b && b.author) || '');
-  const fs = raw.length > 60 ? 9.5 : raw.length > 40 ? 10.5 : raw.length > 24 ? 11.5 : 12.5;
+  const fs = raw.length > 70 ? 7.5 : raw.length > 55 ? 8.2 : raw.length > 40 ? 9 : raw.length > 26 ? 10 : 11;
   const design = `<div class="adesign"><span class="ad-m">🎧</span><span class="ad-t" style="font-size:${fs}px">${t}</span>${a ? `<span class="ad-a">${a}</span>` : ''}</div>`;
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
   const onload = `if(this.naturalWidth>this.naturalHeight*1.15){this.parentNode.classList.add('landscape');}else{this.parentNode.classList.add('fill');}`;
@@ -1023,7 +1024,9 @@ function renderAudioList() {
 }
 
 function audioFileRow(f) {
-  const main = (f.descr || f.title || f.file_name || 'ملف').trim();
+  let main = (f.descr || f.title || f.file_name || 'ملف').trim();
+  // رقم الجزء بيتعرض في الشارة، فممنوع يتكرر في أول العنوان
+  main = main.replace(new RegExp('^\\s*' + (Number(f.ord) + 1) + '\\s*[-–—\\.\)]?\\s*'), '').trim() || main;
   const sub = (f.descr && f.title && f.title !== f.descr) ? f.title : '';
   const meta = metaHtml([f.performer ? '🎙 ' + f.performer : '', f.dur_text || '', f.size || '']);
   return `<div class="card afile">
@@ -1076,7 +1079,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227w</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227x</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
