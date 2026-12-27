@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261227m';
+const APP_VERSION = '20261227n';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -4972,7 +4972,8 @@ async function handleFetch(request, env, ctx) {
     if (path.startsWith('/d/')) {
       const did = parseInt(path.slice(3), 10);
       const botDeep = `${env.BOT_USERNAME ? 'https://t.me/' + env.BOT_USERNAME : 'https://t.me/ISLAMIC_BOOKS_LIBRbot'}?start=dl_${did}`;
-      if (!Number.isFinite(did) || did <= 0) return Response.redirect(botDeep, 302);
+      const noFile = (msg) => new Response(msg, { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+      if (!Number.isFinite(did) || did <= 0) return noFile('ملف غير معروف');
       let row = null;
       try { row = await getFileById(env, did); } catch (e) { row = null; }
       // A storage-channel book has no Bot API file_id: the only way to hand it
@@ -4986,12 +4987,12 @@ async function handleFetch(request, env, ctx) {
         return new Response('الملف بيتبعت من البوت جوه المحادثة — ارجع للبوت واضغط تحميل.', {
           status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
       }
-      if (!row || !row.file_id) return Response.redirect(botDeep, 302);
-      if (Number(row.size_bytes || 0) > 19 * 1024 * 1024) return Response.redirect(botDeep, 302);
+      if (!row || !row.file_id) return noFile('الملف بيتبعت من البوت جوه المحادثة');
+      if (Number(row.size_bytes || 0) > 19 * 1024 * 1024) return noFile('الملف كبير — بيتبعت من البوت جوه المحادثة');
       const gf = await tg(env, 'getFile', { file_id: row.file_id });
-      if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return Response.redirect(botDeep, 302);
+      if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return noFile('الملف بيتبعت من البوت جوه المحادثة');
       const upstream = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
-      if (!upstream.ok) return Response.redirect(botDeep, 302);
+      if (!upstream.ok) return noFile('تعذّر جلب الملف');
       // The saved file keeps the book's real name: no underscores, no stray
       // separators, only the characters a file system rejects are replaced.
       const clean = String(row.file_name || row.title || ('book-' + did))
