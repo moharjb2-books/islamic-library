@@ -508,7 +508,7 @@ function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
     ? `<button class="dl" onclick="download(${f.id}, true)">تحميل</button>`
-    : `<button class="dl link" onclick="download(${f.id}, false)">فتح في القناة</button>`;
+    : `<a class="dl link" href="https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_${f.id}" target="_blank" rel="noopener">فتح في البوت</a>`;
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <div class="info">
@@ -1062,7 +1062,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227s</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227t</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -1329,6 +1329,14 @@ window.bcSend = async function() {
   document.getElementById('bcText').value = '';
   toast('بدأ الإرسال على دفعات');
   bcLoadList();
+};
+window.bcLoadList = async function() {
+  const el = document.getElementById('bcList');
+  if (!el) return;
+  let rows = [];
+  try { const r = await api('/api/admin/broadcasts'); rows = (r && r.broadcasts) || []; } catch (e) { rows = []; }
+  if (!rows.length) { el.innerHTML = ''; return; }
+  el.innerHTML = rows.map(b => `<div class="hint" style="border-top:1px solid var(--line);padding-top:6px;margin-top:6px" dir="rtl">#${b.id} · ${esc(String(b.status || ''))} · ✅${b.sent || 0} ✖${b.failed || 0} — ${esc(String(b.text || '').slice(0, 60))}</div>`).join('');
 };
 window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search'; render(); };
 
