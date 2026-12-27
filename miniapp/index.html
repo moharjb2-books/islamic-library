@@ -309,12 +309,12 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover.audiocover .acglyph { z-index: 0; }
 /* غلاف تصميمي طولي للكتب الصوتية اللي مصدرها صورة عرضية */
 .acover.audiocover .adesign { display: none; position: absolute; inset: 0; z-index: 2;
-  flex-direction: column; justify-content: center; gap: 6px; padding: 10px 8px; text-align: center;
+  flex-direction: column; justify-content: center; align-items: stretch; gap: 4px; padding: 8px 7px; text-align: center; overflow: hidden;
   background: linear-gradient(160deg, #7d1016 0%, #4a0a0e 55%, #2b0709 100%); }
 .acover.audiocover.landscape .adesign { display: flex; }
 .acover.audiocover.landscape img, .acover.audiocover.landscape .acbg { display: none; }
 .acover.audiocover.fill img { object-fit: cover; }   /* الغلاف الطولي يملأ الإطار */
-.acover.audiocover .adesign .ad-t { color: #fff; font-size: 12px; font-weight: 700; line-height: 1.35;
+.acover.audiocover .adesign .ad-t { color: #fff; font-size: 12px; font-weight: 700; line-height: 1.3; flex: 0 0 auto; min-height: 0;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
   overflow-wrap: break-word; word-break: normal; hyphens: none; }
 .acover.audiocover .adesign .ad-a { color: #f3d9a6; font-size: 10.5px; line-height: 1.3; }
@@ -495,7 +495,7 @@ window.closeLb = function() {
   document.body.style.overflow = '';
 };
 window.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeLb(); });
-window.addEventListener('scroll', function() { if (lbEl && lbEl.classList.contains('on')) closeLb(); }, { passive: true });
+
 
 window.coverFallback = function(img) {
   const t = img.getAttribute('data-t') || '';
@@ -519,7 +519,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id})"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id})"><img src="${API}/cover/book/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -535,6 +535,14 @@ window.download = function(id, direct) {
     .catch(() => toast('تعذّر الإرسال، جرّب تاني.'));
 };
 
+window.shareAudioBook = async function(id) {
+  const b = (state.audio && (state.audio.books || []).find(x => x.id === id))
+    || (state.audioBook && state.audioBook.book && state.audioBook.book.id === id ? state.audioBook.book : null);
+  const title = (b && b.title) ? cleanTitleText(b.title) : 'كتاب صوتي من المكتبة الإسلامية';
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=a_' + id;
+  if (navigator.share) { try { await navigator.share({ title: title, text: title + '\n' + url, url: url }); return; } catch (e) {} }
+  try { await navigator.clipboard.writeText(url); toast('اتنسخ الرابط — ابعته لأي حد'); } catch (e) { toast(url); }
+};
 window.shareBook = async function(id) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
   const title = (f && f.title) || 'كتاب من المكتبة الإسلامية الشاملة';
@@ -593,7 +601,8 @@ window.toggleFav = async function(id) {
   state.favs[id] = on;
   if (!on && (state.favOnly || state.tab === 'favs')) state.items = state.items.filter(f => f.id !== id);
   render();
-  await api('/api/fav', { method: 'POST', data: { file_id: id, on } });
+  const r = await api('/api/fav', { method: 'POST', data: { file_id: id, on } }).catch(() => null);
+  if (r && r.error) { state.favs[id] = !on; render(); toast('تعذّر الحفظ، جرّب تاني'); return; }
   toast(on ? 'أضيف إلى المفضلة ⭐' : 'أزيل من المفضلة');
 };
 
@@ -623,7 +632,7 @@ window.pickSug = function(i) {
   if (!t) return;
   state.q = t.title;
   const inp = document.querySelector('.searchbar input');
-  if (inp) inp.value = t;
+  if (inp) inp.value = String(t && t.title ? t.title : t);
   doSearch();
 };
 
@@ -804,7 +813,7 @@ function audioFavsHtml() {
         <div class="info"><h3>${esc(cleanTitle(x.title))}</h3>
           <div class="tags"><span class="tag ext">صوتي</span></div>
           <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${x.id})">تحميل</button><button class="dl act on" onclick="event.stopPropagation();toggleAudioFav(${x.id})">★المفضلة</button></div>
-        </div>${coverHtml({ id: x.id, title: x.title }, 'bc')}</div>`).join('')
+        </div>${coverHtml({ id: x.id, title: x.title, cover: '/cover/audio/' + x.id }, 'bc')}</div>`).join('')
     + `</div>`;
 }
 function resultsHtml() {
@@ -931,7 +940,7 @@ window.audioDownload = async function(id) {
   if (r && r.error) toast(r.message || 'تعذّر إرسال الملف، جرّب تاني.');
 };
 
-function cleanTitle(t) {
+function cleanTitleText(t) {
   // العناوين بتيجي من المصدر فيها # و _ ورموز مش مدعومة في الخط
   let x = String(t || '');
   x = x.replace(/[_]+/g, ' ').replace(/[#]+/g, ' ');
@@ -940,7 +949,7 @@ function cleanTitle(t) {
   return x;
 }
 function coverHtml(b, cls) {
-  const url = b && b.cover ? API + b.cover : '';
+  const url = b && b.cover ? API + b.cover : (b && b.id ? API + '/cover/audio/' + b.id : '');
   const glyph = '<span class="acglyph">🎧</span>';
   const bg = url ? `<div class="acbg" style="background-image:url('${esc(url)}')"></div>` : '';
   let raw = cleanTitle(b && b.title) || 'كتاب صوتي';
@@ -954,7 +963,7 @@ function coverHtml(b, cls) {
   // صورة عرضية (فيديو) متتعرضش في إطار طولي — يتحوّل لغلاف تصميمي
   const onload = `if(this.naturalWidth>this.naturalHeight*1.15){this.parentNode.classList.add('landscape');}else{this.parentNode.classList.add('fill');}`;
   return `<div class="acover audiocover ${cls || ''}" onclick="event.stopPropagation();openCoverLb(event, ${b && b.id ? b.id : 0})">${bg}${glyph}`
-    + (url ? `<img src="${esc(url)}" alt="" loading="lazy" onload="${onload}" onerror="this.remove()">` : '')
+    + (url ? `<img src="${esc(url)}" alt="" loading="lazy" onload="${onload}" onerror="this.parentNode.classList.add('landscape');this.remove()">` : '')
     + design + `</div>`;
 }
 
@@ -968,14 +977,14 @@ function audioBookCard(b) {
   // نفس شكل كارت الـPDF بالحرف: نفس مقاس الغلاف ونفس ترتيب العنوان/الشارات/الأزرار
   return `<div class="card audiobook" onclick="openAudioBook(${b.id})">
     <div class="info">
-      <h3>${esc(cleanTitle(b.title))}</h3>
+      <h3>${esc(cleanTitle(b.title).replace(/\s*بصوت\s*:.*$/,'').replace(/\s*#\S+/g,'').trim())}</h3>
       <div class="tags">
         <span class="tag ext">صوتي</span>
         ${b.size ? `<span class="tag size" dir="ltr">${esc(b.size)}</span>` : ''}
         ${b.dur_text ? `<span class="tag size" dir="ltr">${esc(b.dur_text)}</span>` : ''}
       </div>
       <div class="fsize">${meta}</div>
-      <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${b.id})">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareBook(${b.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="event.stopPropagation();toggleAudioFav(${b.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
+      <div class="actions"><button class="dl" onclick="event.stopPropagation();audioBookDownload(${b.id})">تحميل</button><button class="dl act" onclick="event.stopPropagation();shareAudioBook(${b.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="event.stopPropagation();toggleAudioFav(${b.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
     ${coverHtml(b, 'bc')}
   </div>`;
@@ -1053,7 +1062,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227q</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227r</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }

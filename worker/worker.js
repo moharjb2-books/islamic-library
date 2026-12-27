@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261227q';
+const APP_VERSION = '20261227r';
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -4876,6 +4876,27 @@ async function handleFetch(request, env, ctx) {
     // Book covers: the photo lives in the source channel. The bot cannot read an
     // old channel post, so the cover's file_id is recorded once by the ingest
     // (scripts/audio_covers.py) and served from here, cached at the edge.
+    if (path.startsWith('/cover/audio/') || path.startsWith('/cover/book/')) {
+      // مساحتان منفصلتان: غلاف الصوتي لا يُخدم لكارت كتاب والعكس.
+      const wantAudio = path.startsWith('/cover/audio/');
+      const sid = parseInt(path.split('/').pop(), 10);
+      if (!Number.isFinite(sid) || sid <= 0) return new Response('', { status: 404 });
+      let kind = '';
+      try {
+        const stub = await coverDo(env);
+        if (stub) {
+          const kr = await stub.fetch('https://fav/cover-kind?id=' + sid);
+          const kj = await kr.json().catch(() => ({}));
+          if (kj && kj.has) kind = String(kj.kind || '');
+        }
+      } catch (e) { kind = ''; }
+      const ok = wantAudio ? (kind === 'audio') : (kind === 'book');
+      if (!ok) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
+      const stored2 = await coverGet(env, sid);
+      if (stored2) return stored2;
+      return new Response('', { status: 404 });
+    }
+
     if (path.startsWith('/cover/')) {
       const bid = parseInt(path.slice(7), 10);
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
@@ -4984,8 +5005,7 @@ async function handleFetch(request, env, ctx) {
         // There is no user identity on this route, so it cannot send anything
         // itself. Say where the file comes from instead of bouncing the tap
         // into another app.
-        return new Response('الملف بيتبعت من البوت جوه المحادثة — ارجع للبوت واضغط تحميل.', {
-          status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+        return noFile('الملف بيتبعت من البوت جوه المحادثة');
       }
       if (!row || !row.file_id) return noFile('الملف بيتبعت من البوت جوه المحادثة');
       if (Number(row.size_bytes || 0) > 19 * 1024 * 1024) return noFile('الملف كبير — بيتبعت من البوت جوه المحادثة');
@@ -5146,6 +5166,11 @@ export class FavStore {
       const bin = Uint8Array.from(atob(b0.b64), ch => ch.charCodeAt(0));
       sqlc.exec('INSERT OR REPLACE INTO covers (id, jpeg, kind, at) VALUES (?, ?, ?, ?)', cid, bin, String(b0.kind || 'page'), Date.now());
       return Response.json({ ok: true });
+    }
+    if (u.pathname === '/cover-kind') {
+      const cid = Number(u.searchParams.get('id')) || 0;
+      const rows = [...sqlc.exec('SELECT kind FROM covers WHERE id = ?', cid)];
+      return Response.json({ has: rows.length > 0, kind: rows.length ? String(rows[0].kind) : '' });
     }
     if (u.pathname === '/cover-del') {
       const cid = Number(u.searchParams.get('id')) || 0;
