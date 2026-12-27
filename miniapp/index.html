@@ -289,25 +289,22 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .acover .acglyph { opacity: .55; }
 .acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .acover.big { width: 112px; height: 150px; font-size: 40px; border-radius: 14px; }
-.acover.bc { width: 76px; height: 102px; border-radius: 8px;
-  transform-origin: center center; transition: transform .18s ease, box-shadow .18s ease; will-change: transform; }
-/* الحوم على كارت الكتاب: الغلاف يكبر ويظهر كامل، والباقي مايتحركش (transform فقط) */
-.card { position: relative; }
-.card:hover .acover.bc, .acover.bc.zoom {
-  transform: scale(1.2); z-index: 6; box-shadow: 0 10px 24px rgba(0,0,0,.28);
-  border-color: var(--accent, #AE1220);
-}
-.card:hover .acover.bc img, .acover.bc.zoom img { object-fit: contain; background: var(--panel2); }
-/* على الموبايل مفيش hover: التكبير باللمس بس */
-@media (hover: none) {
-  .card:hover .acover.bc:not(.zoom) { transform: none; box-shadow: none; border-color: var(--line); }
-  .card:hover .acover.bc:not(.zoom) img { object-fit: cover; }
-  .card:hover .acover.bc.zoom, .acover.bc.zoom {
-    transform: scale(1.35); z-index: 6; box-shadow: 0 12px 28px rgba(0,0,0,.30);
-    border-color: var(--accent, #AE1220);
-  }
-  .card:hover .acover.bc.zoom img, .acover.bc.zoom img { object-fit: contain; background: var(--panel2); }
-}
+.acover.bc { width: 76px; height: 102px; border-radius: 8px; cursor: zoom-in; }
+/* معاينة عائمة كبيرة عند الحوم على الغلاف (ديسكتوب فقط) */
+.cvp { position: absolute; z-index: 60; width: 220px; padding: 6px; border-radius: 14px;
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 18px 44px rgba(0,0,0,.35);
+  display: none; pointer-events: none; }
+.cvp.on { display: block; }
+.cvp img { width: 100%; height: auto; max-height: 300px; object-fit: contain; border-radius: 10px; display: block; }
+/* معاينة الشاشة الكاملة (lightbox) عند الضغط على الغلاف */
+.lb { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.88);
+  display: none; align-items: center; justify-content: center; padding: 18px; }
+.lb.on { display: flex; }
+.lb img { max-width: 94vw; max-height: 86vh; object-fit: contain; border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.6); background: #fff; }
+.lb-x { position: absolute; top: 14px; inset-inline-end: 14px; width: 40px; height: 40px; border-radius: 50%;
+  border: 0; background: rgba(255,255,255,.92); color: #222; font-size: 20px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; font-family: inherit; }
 .ab-head { display: flex; gap: 14px; align-items: flex-start; padding: 18px 16px 6px; }
 .ab-head h2 { font-size: 19px; line-height: 1.45; margin-bottom: 4px; }
 .ab-head .author { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
@@ -446,25 +443,65 @@ function coverSvg(title, id) {
     + txt + `</svg>`;
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
-// لمسة واحدة على الغلاف في الموبايل تكبّره، والتانية تفتح الكتاب.
-// على الديسكتوب الكارت بيتكبّر بالحوم، والضغطة بتفتح الكتاب على طول.
-window.coverTap = function(ev, id) {
-  const el = ev.currentTarget;
-  const touch = window.matchMedia('(hover: none)').matches;
-  if (touch && !el.classList.contains('zoom')) {
-    document.querySelectorAll('.acover.zoom').forEach(function(x) { if (x !== el) x.classList.remove('zoom'); });
-    el.classList.add('zoom');
-    ev.preventDefault(); ev.stopPropagation();
-    return;
+// الغلاف: الحوم بيعرض معاينة عائمة كبيرة (ديسكتوب)، والضغط بيفتح معاينة كاملة.
+// الضغط على الغلاف لا يحمّل ولا يفتح البوت إطلاقًا — التحميل من زرار «تحميل» بس.
+let cvpEl = null;
+function ensureCvp() {
+  if (!cvpEl) { cvpEl = document.createElement('div'); cvpEl.className = 'cvp'; cvpEl.innerHTML = '<img alt="">'; document.body.appendChild(cvpEl); }
+  return cvpEl;
+}
+function hideCvp() { if (cvpEl) cvpEl.classList.remove('on'); }
+document.addEventListener('mouseover', function(e) {
+  const cov = e.target.closest && e.target.closest('.acover.bc');
+  if (!cov || window.matchMedia('(hover: none)').matches) return;
+  const card = cov.closest('.card'); if (!card) return;
+  const src = cov.querySelector('img');
+  if (!src) return;
+  const p = ensureCvp();
+  p.querySelector('img').src = src.src;
+  const r = card.getBoundingClientRect();
+  const H = 320, W = 220;
+  p.style.width = W + 'px';
+  p.style.left = Math.max(8, Math.min(window.innerWidth - W - 12, r.right - W - 8)) + 'px';
+  if (r.bottom + H + 14 > window.innerHeight && r.top - H - 14 > 0) {
+    p.style.top = (r.top - H - 14 + window.scrollY) + 'px';
+  } else {
+    p.style.top = (r.bottom + 10 + window.scrollY) + 'px';
   }
-  el.classList.remove('zoom');
-  download(id, true);
+  p.classList.add('on');
+});
+document.addEventListener('mouseout', function(e) {
+  const cov = e.target.closest && e.target.closest('.acover.bc');
+  if (cov && !cov.contains(e.relatedTarget)) hideCvp();
+});
+window.addEventListener('scroll', hideCvp, { passive: true });
+let lbEl = null;
+function ensureLb() {
+  if (!lbEl) {
+    lbEl = document.createElement('div');
+    lbEl.className = 'lb';
+    lbEl.innerHTML = '<button class="lb-x" aria-label="إغلاق">✕</button><img alt="">';
+    lbEl.addEventListener('click', function(ev) {
+      if (ev.target === lbEl || ev.target.classList.contains('lb-x')) closeLb();
+    });
+    document.body.appendChild(lbEl);
+  }
+  return lbEl;
+}
+window.openCoverLb = function(ev, id) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  hideCvp();
+  const lb = ensureLb();
+  lb.querySelector('img').src = API + '/cover/' + id;
+  lb.classList.add('on');
+  document.body.style.overflow = 'hidden';
 };
-document.addEventListener('click', function(e) {
-  if (!e.target.closest || !e.target.closest('.acover')) {
-    document.querySelectorAll('.acover.zoom').forEach(function(x) { x.classList.remove('zoom'); });
-  }
-}, true);
+window.closeLb = function() {
+  if (lbEl) lbEl.classList.remove('on');
+  document.body.style.overflow = '';
+};
+window.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeLb(); });
+window.addEventListener('scroll', function() { if (lbEl && lbEl.classList.contains('on')) closeLb(); }, { passive: true });
 
 window.coverFallback = function(img) {
   const t = img.getAttribute('data-t') || '';
@@ -488,7 +525,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="coverTap(event, ${f.id})"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id})"><img src="${API}/cover/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -980,7 +1017,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${state.stats.files.toLocaleString('ar-EG')}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227b</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227c</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
