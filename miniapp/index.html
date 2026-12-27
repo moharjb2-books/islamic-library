@@ -358,6 +358,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
+const APP_VERSION = 'v20261227ff';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -372,8 +373,6 @@ const state = {
 const params = new URLSearchParams(location.search);
 state.isAdminView = params.get('admin') === '1';
 
-const EXT_LABELS = { all: 'الكل', pdf: 'PDF', epub: 'EPUB', docx: 'Word', audio: 'صوتي' };
-const LETTER_COLORS = ['--l1','--l2','--l3','--l4','--l5','--l6'].map(n => 'var(' + n + ')');
 const num = n => (Number(n) || 0).toLocaleString('ar-EG');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Values interpolated into an inline handler sit in a JS string literal inside
@@ -440,15 +439,6 @@ function busy(btn, on, label) {
   else { btn.disabled = false; btn.textContent = btn.dataset.lbl || btn.textContent; btn.style.opacity = 1; }
 }
 
-function letterFor(title) {
-  const t = (title || '؟').trim();
-  return t[0] || '؟';
-}
-function colorFor(title) {
-  let h = 0; for (const c of (title || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return LETTER_COLORS[h % LETTER_COLORS.length];
-}
-
 const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg>';
 // A cover for a file that has no artwork of its own: drawn in the page from the
 // title, so a card never shows an empty box even when the server has no picture.
@@ -476,7 +466,7 @@ function coverSvg(title, id) {
 }
 // الغلاف: الحوم بيعرض معاينة عائمة كبيرة (ديسكتوب)، والضغط بيفتح معاينة كاملة.
 // الضغط على الغلاف لا يحمّل ولا يفتح البوت إطلاقًا — التحميل من زرار «تحميل» بس.
-function hideCvp() {}
+function hideCvp() { /* no popup left to hide */ }
 let lbEl = null;
 function ensureLb() {
   if (!lbEl) {
@@ -651,7 +641,6 @@ window.setTab = function(tab) {
   else if (tab === 'search' && !state.q && !state.items.length) loadLatest();
   else render();
 };
-window.onSearchInput = function(v) { state.q = v; };
 window.pickSug = function(i) {
   const t = (state.suggestions || [])[i];
   if (!t) return;
@@ -693,6 +682,8 @@ async function loadLatest() {
   state.items = r.items || []; state.hasMore = r.hasMore; state.counts = null; state.suggestions = null; state.external = null; state.blocked = false; render();
 }
 async function loadFavs() {
+  // إعادة الرسم بتقطع التمرير: نحفظ الموضع ونرجّعه بعد render
+  const keepY = window.scrollY || 0;
   const r = await api('/api/favs');
   if (r && r.error) toast(r.message || 'تعذّر تحميل المفضلة');
   // /api/favs returns the stored title (file name included); show it like the
@@ -700,6 +691,7 @@ async function loadFavs() {
   state.items = (r.items || []).map(f => ({ ...f, title: String(f.title || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ') })); state.counts = null; state.hasMore = false; state.suggestions = null; state.external = null;
   (r.items || []).forEach(f => state.favs[f.id] = true);
   render();
+  try { window.scrollTo(0, keepY); } catch (e) {}
 }
 function renderHistory() {
   let h = [];
@@ -956,10 +948,6 @@ window.runAudioSearch = function() {
   state.audio.q = String(state.audio.q || '').trim();
   loadAudio(0);
 };
-window.clearAudioQ = function() {
-  state.audio.q = '';
-  loadAudio(0);
-};
 
 window.openAudioBook = async function(id) {
   const app = document.getElementById('app');
@@ -1123,7 +1111,7 @@ function render() {
   let body = '';
   if (state.tab === 'search') {
     body += `<div class="searchbar">
-      <input id="q" placeholder="ابحث باسم الكتاب أو المؤلف..." value="${esc(state.q)}" enterkeyhint="search"
+      <input id="q" placeholder="اسم الكتاب أو المؤلف" value="${esc(state.q)}" enterkeyhint="search"
         oninput="state.q=this.value"
         onkeydown="if(event.key==='Enter'){event.preventDefault();doSearch();}">
       <button class="go" onclick="doSearch()">بحث</button>
@@ -1134,7 +1122,7 @@ function render() {
     body += `<div class="stats">
       <div><b>24/7</b><span>متاح دائمًا</span></div>
       <div><b>+${num(state.stats.files)}</b><span>ملف جاهز للتحميل</span></div>
-    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">v20261227ee</div>`;
+    </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">${APP_VERSION}</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
 }
@@ -1146,8 +1134,14 @@ async function loadAdmin() {
   const app = document.getElementById('app');
   app.innerHTML = `<div class="admin-hero"><h1>لوحة التحكم</h1><div class="sub">إدارة المصادر والإعدادات · للمشرف فقط</div></div><div class="spin">جارٍ التحميل...</div>`;
   const r = await api('/api/admin/overview');
-  if (r.error) { app.innerHTML = `<div class="empty"><span class="big">⚠️</span>${esc(r.message || r.error)}</div>`; return; }
-  if (r.error) { app.innerHTML = `<div class="empty"><span class="big">🔒</span>هذه المنطقة للمشرف فقط.</div>` + navHtml(); state.isAdminView = false; return; }
+  if (r.error) {
+    const forbidden = r.error === 'forbidden' || r.error === 'unauthorized' || r.error === 'not_admin';
+    app.innerHTML = forbidden
+      ? `<div class="empty"><span class="big">🔒</span>هذه المنطقة للمشرف فقط.</div>` + navHtml()
+      : `<div class="empty"><span class="big">⚠️</span>${esc(r.message || 'تعذّر تحميل اللوحة')}</div>` + navHtml();
+    if (forbidden) state.isAdminView = false;
+    return;
+  }
   state.admin = r;
   // Load the secondary panels in parallel: sequential round trips made the
   // panel take several seconds on mobile.
@@ -1359,7 +1353,7 @@ window.saveSettings = async function() {
   const b = event && event.target; busy(b, true, 'جارٍ الحفظ...');
   const r = await api('/api/admin/settings', { method: 'POST', data: {
     welcome_on: document.getElementById('sWelcome').checked ? '1' : '0',
-    per_page: document.getElementById('sPerPage').value || '10',
+    per_page: Number(document.getElementById('sPerPage').value) || 10,
     protect_content: document.getElementById('sProtect').checked ? '1' : '0',
     notify_new: document.getElementById('sNotify').checked ? '1' : '0',
   }});
