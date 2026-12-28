@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v20261228m';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228n';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -515,8 +515,18 @@ window.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeLb
 
 
 window.coverFallback = function(img) {
+  // ممنوع الغلاف المولّد يستقر على أول فشل: بنعيد المحاولة ٣ مرات
+  // (بكاش-باستر) وبعد كده بس نرسم بديل.
   const t = img.getAttribute('data-t') || '';
   const id = Number(img.getAttribute('data-id') || 0);
+  const kind = img.getAttribute('data-k') || 'book';
+  const tries = Number(img.getAttribute('data-try') || 0);
+  if (id && tries < 3) {
+    img.setAttribute('data-try', String(tries + 1));
+    const base = API + '/cover/' + kind + '/' + id + '?v=' + APP_VERSION + '&r=' + (tries + 1) + '-' + Date.now();
+    setTimeout(function () { try { img.src = base; } catch (e) {} }, 800 * (tries + 1));
+    return;
+  }
   img.onerror = null;
   img.src = coverSvg(t, id);
 };
@@ -541,7 +551,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${API}/cover/book/${f.id}?v=${APP_VERSION}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${API}/cover/book/${f.id}?v=${APP_VERSION}" alt="" loading="eager" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 

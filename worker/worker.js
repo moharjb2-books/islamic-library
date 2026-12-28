@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228m';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228n';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -4544,7 +4544,8 @@ function bookCover(row) {
     + (author ? `<text x="200" y="${y0 + (shown.length - 1) * lh + 58}" text-anchor="middle" fill="#F0C878" font-size="22" font-family="sans-serif" direction="rtl">${ex(author)}</text>` : '')
     + (ext ? `<text x="200" y="548" text-anchor="middle" fill="#E2A94A" font-size="18" font-family="sans-serif">${ex(ext)}</text>` : '')
     + `</svg>`;
-  return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=604800', 'x-robots-tag': 'noindex' } });
+  // الغلاف البديل ميتخزنش أبدًا: لما الغلاف الحقيقي يوصل، الجهاز لازم يطلبه فورًا
+  return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store, max-age=0', 'x-robots-tag': 'noindex' } });
 }
 
 function generatedCover(b) {
@@ -4575,7 +4576,7 @@ function generatedCover(b) {
     + texts
     + (author ? `<text x="300" y="${authorY}" text-anchor="middle" fill="#d9c9a3" font-size="26" font-family="sans-serif" direction="rtl">${esc(author)}</text>` : '')
     + `</svg>`;
-  return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
+  return new Response(svg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store, max-age=0' } });
 }
 
 // Books bundled in audio_extra.js: uploaded to the storage channel, served from
