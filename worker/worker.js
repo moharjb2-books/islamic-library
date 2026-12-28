@@ -1838,7 +1838,9 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
   // the page is re-ranked by how many query words each title carries. Doing it
   // inside searchFiles is what keeps the bot and the app showing the same order
   // for the same query — two separate merge sites drifted apart once already.
-  if (offset === 0) {
+  // الصفحات اللي بتيجي بـcursor مش صفحة أولى: إضافة «أحدث المطابقات» فوقها
+  // كانت بتكرر نفس الصفوف في أول كل صفحة.
+  if (offset === 0 && !afterId) {
     // Same cleaning and same channel order for every caller (bot + app).
     base.items = polishLocal(base.items || [], env.MAIN_CHANNEL, base.fuzzy || !q);
     const seen = new Set((base.items || []).map(f => f.id));
@@ -3778,7 +3780,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v53|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v54|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
