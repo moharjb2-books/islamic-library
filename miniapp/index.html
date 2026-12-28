@@ -434,6 +434,16 @@ async function api(path, opts = {}) {
     return await r.json();
   } catch (e) {
     clearTimeout(tmr);
+    // لو الطلب فشل ومعانا هيدر مخصص، جرّب تاني من غيره (الـinit في الـquery):
+    // بعض الوسطاء بيمنعوا الهيدرز المخصصة، والتطبيق مينفعش يقف بسببها.
+    try {
+      if (opts.headers && opts.headers['x-init-data']) {
+        const h2 = Object.assign({}, opts.headers);
+        delete h2['x-init-data'];
+        const r2 = await fetch(API + path, Object.assign({}, opts, { headers: h2 }));
+        return await r2.json();
+      }
+    } catch (e2) {}
     return { error: 'network', message: 'الاتصال بطيء أو مقطوع. جرّب تاني بعد لحظة.' };
   }
 }
