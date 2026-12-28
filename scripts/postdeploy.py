@@ -109,11 +109,16 @@ def main():
     # ٥) الغلاف
     st, ct, body = http(B + '/cover/book/32711?gate=%d' % int(time.time()))
     rec('cover jpeg', st == 200 and 'image/jpeg' in ct and len(body) > 5000, '%s %s %dB' % (st, ct, len(body)))
-    # ٦) صفحة الميني آب
-    st, ct, body = http('https://moharjb2-books.github.io/islamic-library/miniapp/?gate=%d' % int(time.time()))
-    txt = body.decode('utf8', 'ignore')
-    has_v = ("'v%s'" % v) in txt or ('"%s"' % v) in txt or (v and v in txt)
-    rec('miniapp page', st == 200 and has_v, '%s version_in_page=%s' % (st, has_v))
+    # ٦) صفحة الميني آب — GitHub Pages بياخد دقيقة/دقيقتين، فبنستنى بدل ما نفشل بسرعة
+    st = 0; has_v = False; waited = 0
+    for i in range(13):
+        st, ct, body = http('https://moharjb2-books.github.io/islamic-library/miniapp/?gate=%d-%d' % (int(time.time()), i))
+        txt = body.decode('utf8', 'ignore')
+        has_v = ("'v%s'" % v) in txt or ('"%s"' % v) in txt or (v and v in txt)
+        if st == 200 and has_v: break
+        waited += 15
+        if i < 12: time.sleep(15)
+    rec('miniapp page', st == 200 and has_v, '%s version_in_page=%s waited=%ds' % (st, has_v, waited))
     # ٢ ٣ ٤ عبر تليجرام
     try:
         asyncio.run(telegram_checks())
