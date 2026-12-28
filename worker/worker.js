@@ -3916,7 +3916,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v93|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v94|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -5189,7 +5189,24 @@ async function ensureCoverTg(env) {
     return true;
   } catch (e) { coverTgErr = 'create:' + ((e && e.message) || e); return false; }
 }
+// سجل أغلفة ثابت في السنابشوت (id → file_id على تليجرام): القراءة ممنوعة
+// تعتمد على D1، والغلاف بيتسجل بملف مش بقاعدة بيانات.
+let coverJsonCache = { at: 0, map: null };
+async function coverJsonMap() {
+  if (coverJsonCache.map && Date.now() - coverJsonCache.at < 600000) return coverJsonCache.map;
+  try {
+    const j = await snapGet('/covers.json');
+    coverJsonCache = { at: Date.now(), map: (j && typeof j === 'object') ? j : {} };
+  } catch (e) { coverJsonCache = { at: Date.now(), map: {} }; }
+  return coverJsonCache.map;
+}
 async function coverTgGet(env, id) {
+  // الملف الثابت الأول، وبعده D1 (لو موجود).
+  try {
+    const m = await coverJsonMap();
+    const v = m && m[String(id)];
+    if (v) return String(v);
+  } catch (e) {}
   try {
     await ensureCoverTg(env);
     const r = await env.DB.prepare('SELECT file_id FROM covers_tg WHERE id = ?').bind(Number(id)).first();
