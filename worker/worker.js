@@ -3788,7 +3788,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v57|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v58|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4687,6 +4687,14 @@ const FAV_PREFIX = 'fav:';
 function favStub(env) {
   try { return env && env.FAV ? env.FAV.get(env.FAV.idFromName('favourites')) : null; } catch (e) { return null; }
 }
+// سر الإدخال بيتقبل من الهيدر بس (Authorization: Bearer أو X-Ingest-Key).
+// القبول من الـquery اتشال: الـURL بيتسجل في اللوجات والتاريخ، والسر مايظهرش فيه.
+function ingestOk(env, request) {
+  const h = String(request.headers.get('authorization') || '');
+  const b = h.replace(/^Bearer\s+/i, '').trim();
+  const k = b || String(request.headers.get('x-ingest-key') || '').trim();
+  return !!k && k === String(env.INGEST_SECRET || '');
+}
 async function favDo(env, body) {
   const stub = favStub(env);
   if (!stub) return null;
@@ -5450,7 +5458,7 @@ async function handleIngest(env, request) {
   }
 
   if (request.method === 'GET' && url.pathname === '/ingest/dl-stats') {
-    if (url.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+    if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
     try {
       const a = await env.DB.prepare("SELECT COUNT(*) AS c FROM files").first();
       const b = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> ''").first();
@@ -6016,7 +6024,7 @@ async function handleFetch(request, env, ctx) {
 
     if (path === '/ingest/cover') {
       const url0 = new URL(request.url);
-      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       if (request.method === 'GET') {
         const cid = Number(url0.searchParams.get('id')) || 0;
         const stub = await coverDo(env);
@@ -6050,7 +6058,7 @@ async function handleFetch(request, env, ctx) {
 
     if (path === '/ingest/coverdel') {
       const url0 = new URL(request.url);
-      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       const stub = await coverDo(env);
       if (!stub) return json({ ok: false }, 500);
       const r = await stub.fetch('https://fav/cover-del?id=' + (Number(url0.searchParams.get('id')) || 0));
@@ -6059,7 +6067,7 @@ async function handleFetch(request, env, ctx) {
 
     if (path === '/ingest/coverids') {
       const url0 = new URL(request.url);
-      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       const stub = await coverDo(env);
       if (!stub) return json({ ok: false }, 500);
       const r = await stub.fetch('https://fav/cover-ids');
@@ -6070,7 +6078,7 @@ async function handleFetch(request, env, ctx) {
     // re-uploading the same photo on every pass.
     if (path === '/ingest/coverids') {
       const u0 = new URL(request.url);
-      if (u0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       const stub0 = await coverDo(env);
       if (!stub0) return json({ ok: false }, 500);
       const r0 = await stub0.fetch('https://fav/cover-ids');
@@ -6078,7 +6086,7 @@ async function handleFetch(request, env, ctx) {
     }
     if (path === '/ingest/coverstats') {
       const url0 = new URL(request.url);
-      if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       const stub = await coverDo(env);
       if (!stub) return json({ ok: false }, 500);
       const r = await stub.fetch('https://fav/cover-stats');
@@ -6087,7 +6095,7 @@ async function handleFetch(request, env, ctx) {
 
     if (path === '/ingest/cover-size') {
       const url1 = new URL(request.url);
-      if (url1.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       const stub = await coverDo(env);
       if (!stub) return json({ ok: false }, 500);
       const r = await stub.fetch('https://fav/size');
