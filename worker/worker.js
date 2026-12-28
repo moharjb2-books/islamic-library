@@ -3577,8 +3577,19 @@ async function handleApi(env, request, path, ctx2) {
         try {
           await caches.default.put(CK, new Response(String(files), { headers: { 'cache-control': 'max-age=900' } }));
         } catch (e) {}
-      } else if (cached) {
-        files = cached;
+        // Also remember it in D1 (once every 10 minutes) so a later round that
+        // cannot read the snapshot still answers with the real total.
+        try {
+          const prev = Number(settings['stats:files'] || 0) || 0;
+          const at = Number(settings['stats:files_at'] || 0) || 0;
+          if (files !== prev && Math.floor(Date.now() / 1000) - at > 600) {
+            await env.DB.prepare("INSERT INTO settings(key, value) VALUES('stats:files', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(files)).run();
+            await env.DB.prepare("INSERT INTO settings(key, value) VALUES('stats:files_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(Math.floor(Date.now() / 1000))).run();
+          }
+        } catch (e) {}
+      } else {
+        const stored = Number(settings['stats:files'] || 0) || 0;
+        if (stored) files = stored; else if (cached) files = cached;
       }
       let channels = 0;
       try {
