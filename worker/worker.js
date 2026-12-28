@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228b';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228c';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2424,7 +2424,7 @@ async function handleUpdate(env, update, ctx2) {
         // adl_<bookId>:<fileId> — معرّف فريد: أرقام الملفات بتتكرر بين الكتب،
         // فالمشاركة لازم تحمل الكتاب كمان. adl_<fileId> القديم لسه شغال.
         const spec = param.slice(4);
-        const pair = spec.match(/^(\d+)[:_](\d+)$/);
+        const pair = spec.match(/^(\d+)[:_](\d+)$/);   // تليجرام بيسمح بـ _ بس في start param، و: للروابط القديمة
         if (pair) {
           const bId = parseInt(pair[1], 10), fId = parseInt(pair[2], 10);
           const rowP = await audioFileInBook(env, bId, fId);
@@ -2432,7 +2432,7 @@ async function handleUpdate(env, update, ctx2) {
             await tg(env, 'sendMessage', { chat_id: chatId, text: '🎧 جاري إرسال الملف الصوتي:' });
             return deliverAudio(env, settings, chatId, rowP);
           }
-          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الملف الصوتي مش موجود دلوقتي.' });
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الجزء مش موجود في الكتاب ده. افتح الكتاب من التطبيق واختار الجزء تاني.' });
           return;
         }
         const afid = parseInt(spec, 10);
