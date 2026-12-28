@@ -5346,52 +5346,11 @@ async function markSync(env) {
 let liveFilesCache = { at: 0, c: 0 };
 async function liveFilesCount(env) {
   if (liveFilesCache.c && Date.now() - liveFilesCache.at < 60 * 1000) return liveFilesCache.c;
-  // The reachable catalog is the snapshot plus everything D1 took in after it
-  // was built. A raw COUNT(*) from D1 is only the recent slice, so adding the
-  // snapshot total is what makes the number users see correct.
-  let base = 0, gen = 0;
-  for (let i = 0; i < 2 && !base; i++) {
-    try {
-      if (i) snapMetaCache = { at: 0, meta: null };
-      const meta = await snapMeta();
-      base = Number(meta && meta.files) || 0;
-      gen = Math.floor(new Date((meta && meta.generated_at) || 0).getTime() / 1000) || 0;
-    } catch (e) { base = 0; gen = 0; }
-  }
-  if (!base) return 0;
-  let extra = 0;
-  try {
-    const r = gen
-      ? await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files WHERE created_at > ?').bind(gen).first(), 8000)
-      : await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files').first(), 8000);
-    extra = Number(r && r.c) || 0;
-  } catch (e) { extra = 0; }
-  const c = base + extra;
+  // One number everywhere: the same counter the admin panel shows (snapshot
+  // total plus the books bundled in the worker), so users and the panel can
+  // never disagree. A raw D1 COUNT(*) is not the catalog: D1 holds a slice.
+  const c = Number(await d1FilesCount(env)) || 0;
   if (c) liveFilesCache = { at: Date.now(), c };
-  return c;
-}
-async function d1FilesCount(env) {
-  // The maintained counter is a single-row read, so keep it fresh (1 minute)
-  // instead of caching it for hours: an accurate total costs 1 row, not 100k.
-  const TTL = 60 * 1000;
-  if (d1FilesCache.c !== null && Date.now() - d1FilesCache.at < TTL) return d1FilesCache.c;
-  // Read the maintained counter from settings (one row); fall back to COUNT(*)
-  // only when it is missing.
-  // Derived, not stored: the snapshot's own total plus the books bundled in the
-  // worker (they are merged into search/latest at request time and are not in
-  // the snapshot). A new book therefore raises the counter immediately, even
-  // while D1 refuses writes.
-  let c = 0;
-  try {
-    const meta = await snapMeta();
-    c = Number(meta && meta.files) || 0;
-  } catch (e) { c = 0; }
-  const bundled = Array.isArray(RECENT_FILES) ? RECENT_FILES.length : 0;
-  if (c) c += bundled;
-  if (!c) {
-    try { const r = await env.DB.prepare('SELECT COUNT(*) c FROM files').first(); c = (r && r.c) || 0; } catch (e) { c = 0; }
-  }
-  d1FilesCache = { at: Date.now(), c };
   return c;
 }
 // Read-cheap counts. COUNT(*) over files reads every row (~100k per call), and
