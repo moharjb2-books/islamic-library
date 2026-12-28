@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v20261228o';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228p';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -502,8 +502,21 @@ function ensureLb() {
 window.openCoverLb = function(ev, id, kind) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
   const lb = ensureLb();
+  const img = lb.querySelector('img');
+  // عنوان العنصر: من صورة الكارت نفسها لو موجودة
+  let ttl = '';
+  try {
+    const src = ev && ev.currentTarget && ev.currentTarget.querySelector ? ev.currentTarget.querySelector('img') : null;
+    ttl = (src && src.getAttribute('data-t')) || '';
+  } catch (e) {}
+  img.alt = ttl;
+  img.onerror = function() {
+    img.onerror = null;
+    if (id) window.markCoverMiss(kind === 'audio' ? 'audio' : 'book', id);
+    img.src = coverSvg(ttl, id);
+  };
   // مساحة الغلاف حسب نوع العنصر: كتاب أو صوتي (الرقم ممكن يكون مشترك)
-  lb.querySelector('img').src = API + '/cover/' + (kind === 'audio' ? 'audio/' : 'book/') + id + '?v=' + APP_VERSION;
+  img.src = API + '/cover/' + (kind === 'audio' ? 'audio/' : 'book/') + id + '?v=' + APP_VERSION;
   lb.classList.add('on');
   document.body.style.overflow = 'hidden';
 };
@@ -514,20 +527,33 @@ window.closeLb = function() {
 window.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeLb(); });
 
 
+// الغلاف الناقص بيتسجل مرة واحدة، فمش بنعيد الطلب له كل مرة.
+function coverMissList() {
+  try { return JSON.parse(localStorage.getItem('cover_miss') || '[]'); } catch (e) { return []; }
+}
+window.coverMissed = function(kind, id) {
+  return coverMissList().indexOf(kind + ':' + id) >= 0;
+};
+window.markCoverMiss = function(kind, id) {
+  try {
+    const a = coverMissList(); const k = kind + ':' + id;
+    if (a.indexOf(k) < 0) { a.push(k); localStorage.setItem('cover_miss', JSON.stringify(a.slice(-800))); }
+  } catch (e) {}
+};
 window.coverFallback = function(img) {
-  // ممنوع الغلاف المولّد يستقر على أول فشل: بنعيد المحاولة ٣ مرات
-  // (بكاش-باستر) وبعد كده بس نرسم بديل.
+  // محاولة واحدة سريعة (٣٠٠ مللي) وبعدها البديل فورًا — مفيش ٥ ثواني صندوق فاضي.
   const t = img.getAttribute('data-t') || '';
   const id = Number(img.getAttribute('data-id') || 0);
   const kind = img.getAttribute('data-k') || 'book';
   const tries = Number(img.getAttribute('data-try') || 0);
-  if (id && tries < 3) {
-    img.setAttribute('data-try', String(tries + 1));
-    const base = API + '/cover/' + kind + '/' + id + '?v=' + APP_VERSION + '&r=' + (tries + 1) + '-' + Date.now();
-    setTimeout(function () { try { img.src = base; } catch (e) {} }, 800 * (tries + 1));
+  if (id && tries < 1) {
+    img.setAttribute('data-try', '1');
+    const base = API + '/cover/' + kind + '/' + id + '?v=' + APP_VERSION + '&r=' + Date.now();
+    setTimeout(function () { try { img.src = base; } catch (e) {} }, 300);
     return;
   }
   img.onerror = null;
+  if (id) window.markCoverMiss(kind, id);
   img.src = coverSvg(t, id);
 };
 
@@ -551,7 +577,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${API}/cover/book/${f.id}?v=${APP_VERSION}" alt="" loading="eager" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${coverMissed('book', f.id) ? coverSvg(f.title, f.id) : API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -656,10 +682,22 @@ window.shareBook = async function(id) {
   }
 };
 
-function saveHistory(id, f, kind) {
+// إعادة تحميل جزء صوتي من «تحميلاتي»: لازم adl_<book>_<file>،
+// لأن أرقام الملفات الصوتية بتتصادم مع أرقام PDF.
+window.audioRedownload = function(id, bk) {
+  if (bk) { if (window.openInBot('audio', bk, id)) return; }
+  // مفيش رقم كتاب مخزّن (سجل قديم): نفتح محادثة البوت بدل ما نبعت رقم غلط
+  try { if (tg && tg.openTelegramLink) { tg.openTelegramLink('https://t.me/ISLAMIC_BOOKS_LIBRbot'); toast('افتح الجزء الصوتي من المكتبة — سجلّه قديم من غير رقم الكتاب'); return; } } catch (e) {}
+  toast('افتح المكتبة من تليجرام لإعادة تحميل الجزء الصوتي');
+};
+
+function saveHistory(id, f, kind, extra) {
   try {
-    const h = JSON.parse(localStorage.getItem('dl_history') || '[]').filter(x => x.id !== id);
-    h.unshift({ id, at: Date.now(), t: f ? cleanTitle(f) : '', a: (f && f.author) || '', k: kind || 'book' });
+    const k = kind || 'book';
+    const h = JSON.parse(localStorage.getItem('dl_history') || '[]').filter(x => !(x.id === id && (x.k || 'book') === k));
+    const row = { id, at: Date.now(), t: f ? cleanTitle(f) : '', a: (f && f.author) || '', k: k };
+    if (extra && extra.bk) row.bk = extra.bk;
+    h.unshift(row);
     localStorage.setItem('dl_history', JSON.stringify(h.slice(0, 60)));
   } catch (e) {}
 }
@@ -779,18 +817,22 @@ function renderHistory() {
   try { h = JSON.parse(localStorage.getItem('dl_history') || '[]'); } catch (e) {}
   const app = document.getElementById('app');
   const row = x => {
-    const title = x.t || ('ملف #' + x.id);
+    const isAudio = (x.k || 'book') === 'audio';
+    const title = x.t || (isAudio ? ('ملف صوتي #' + x.id) : ('ملف #' + x.id));
     const when = new Date(x.at).toLocaleDateString('ar-EG');
+    const act = isAudio
+      ? 'audioRedownload(' + x.id + ',' + (Number(x.bk) || 0) + ')'
+      : 'download(' + x.id + ', true)';
     return `<div class="card"><div class="info"><h3>${esc(title)}</h3>
       ${x.a ? `<div class="author">${esc(x.a)}</div>` : ''}
       <div class="author">${when}</div>
-      <div class="actions"><button class="dl" onclick="${x.k === 'audio' ? 'audioDownload(' + x.id + ')' : 'download(' + x.id + ', true)'}">إعادة التحميل</button></div></div></div>`;
+      <div class="actions"><button class="dl" onclick="${act}">إعادة التحميل</button></div></div></div>`;
   };
   app.innerHTML = headerHtml('تحميلاتي', 'الملفات التي حمّلتها مؤخرًا من المكتبة') +
     (h.length ? `<div class="list">${h.map(row).join('')}</div>`
     : `<div class="empty"><span class="big">⬇</span>لا تحميلات بعد.<br>حمّل أي كتاب وسيظهر هنا.</div>`) + navHtml();
   // Older entries only stored the id: fill in the real title/author once.
-  const missing = h.filter(x => !x.t).map(x => x.id).slice(0, 40);
+  const missing = h.filter(x => !x.t && (x.k || 'book') !== 'audio').map(x => x.id).slice(0, 40);
   if (missing.length) {
     Promise.all(missing.map(id => api('/api/file?id=' + id).then(r => ({ id, it: r && r.item })).catch(() => null)))
       .then(rows => {
@@ -838,9 +880,11 @@ if (NO_INIT) {
   // من غير بيانات تليجرام مفيش أي طلب هينجح: نقولها صريحة بدل توست «تعذّر» على كل زرار
   setTimeout(function() {
     const b = document.createElement('div');
-    b.style.cssText = 'position:fixed;top:54px;left:0;right:0;z-index:80;background:#AE1220;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:inherit';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:80;background:#AE1220;color:#fff;padding:8px 12px;font-size:12.5px;text-align:center;font-family:inherit;transition:opacity .4s';
     b.textContent = 'افتح المكتبة من داخل تليجرام (زرار البوت) — التطبيق هنا بلا صلاحية.';
     document.body.appendChild(b);
+    // البانر مايغطّيش المحتوى: بيختفي لوحده بعد ٤ ثواني
+    setTimeout(function () { b.style.opacity = '0'; setTimeout(function () { try { b.remove(); } catch (e) {} }, 450); }, 4000);
   }, 400);
 }
 
@@ -1087,7 +1131,7 @@ window.audioDownload = async function(id, fobj) {
       const bk = state.audioBook && state.audioBook.book;
       const frow = state.audioBook && (state.audioBook.files || []).find(f => f.id === id);
       const nm = (frow && (frow.title || frow.file_name)) || (bk && bk.title) || ('ملف صوتي #' + id);
-      saveHistory(id, { title: nm }, 'audio');
+      saveHistory(id, { title: nm }, 'audio', { bk: (bk && bk.id) || 0 });
     }
   } finally { delete window.__dlBusy[busyKey]; }
 };
@@ -1558,7 +1602,10 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
     else if (m2) restored = { tab: 'audio', q: '', audioBook: Number(m2[1]), file: Number(m2[2] || 0) };
   }
   try {
-    const [stats, me] = await Promise.all([api('/api/stats'), api('/api/me')]);
+    // العدّاد ماينفعش يفضل «٠ ملف» بسبب فشل عابر: بنعيد المحاولة مرة
+    let stats = await api('/api/stats').catch(() => null);
+    if (!stats || stats.error) { await new Promise(r => setTimeout(r, 1200)); stats = await api('/api/stats').catch(() => null); }
+    const me = await api('/api/me').catch(() => null);
     // رد /api/stats ممكن يرجع {error}: مانستبدلش الحالة القديمة بيه ولا نكسر render
     state.stats = Object.assign({ files: 0, channels: 0 }, state.stats || {}, (stats && !stats.error) ? stats : {});
     state.stats.files = Number(state.stats.files) || 0;
