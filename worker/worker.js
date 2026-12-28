@@ -3792,7 +3792,7 @@ async function handleFileStream(env, request) {
   const up = await fetch(`${base}/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
   if (!up.ok) return new Response('gone', { status: 502 });
   const ext = String(row.ext || (key[0] === 'a' ? 'mp3' : 'pdf')).toLowerCase();
-  let name = String(row.file_name || row.title || ('file-' + key)).replace(/[\\/\r\n"]/g, ' ').trim().slice(0, 120);
+  let name = String(row.file_name || row.title || ('file-' + key)).replace(/[\\/\r\n"|<>:*?]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   if (!/\.[A-Za-z0-9]{1,5}$/.test(name)) name += '.' + ext;
   const headers = {
     'content-type': up.headers.get('content-type') || 'application/octet-stream',
@@ -3918,7 +3918,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v89|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v90|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -5267,6 +5267,9 @@ function cleanDisplayTitle(t) {
   s = s.replace(/\.[A-Za-z0-9]{1,5}\s*$/, ' ');
   s = s.replace(/[\r\n\t]+/g, ' ');
   s = s.replace(/[*_]+/g, ' ');
+  // رموز ممنوعة في أسماء ملفات ويندوز (| وأخواتها) كانت بتظهر في العنوان
+  // وفي اسم الملف اللي بيتحمّل.
+  s = s.replace(/[|<>:"\\/?]+/g, ' ');
   s = s.replace(SRC_PREFIX_RE, ' ');
   s = s.replace(HEX_RE, ' ');
   s = s.replace(/[«»]/g, ' ');
