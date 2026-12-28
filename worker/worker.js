@@ -3527,12 +3527,12 @@ function tooManySearches(request, max = 150) {
 }
 
 async function apiUser(env, request, body) {
-  let initData = '';
-  if (request.method === 'GET') {
-    initData = new URL(request.url).searchParams.get('init') || '';
-  } else {
-    initData = (body && body.init) || '';
-  }
+  // initData بيتقري من الهيدر الأول (x-init-data أو Authorization: tma ...)،
+  // وبعدها من الـbody، والـquery آخر حل عشان التطبيق القديم ما يقعش.
+  const hdr = String(request.headers.get('x-init-data') || '');
+  const auth = String(request.headers.get('authorization') || '');
+  const tma = auth.toLowerCase().startsWith('tma ') ? auth.slice(4).trim() : '';
+  const initData = hdr || tma || (body && body.init) || new URL(request.url).searchParams.get('init') || '';
   return validateInitData(env, initData);
 }
 
@@ -3788,7 +3788,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v58|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v59|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }

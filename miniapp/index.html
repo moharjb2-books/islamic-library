@@ -413,6 +413,8 @@ async function api(path, opts = {}) {
     opts.headers = { 'content-type': 'application/json' };
     opts.body = JSON.stringify({ ...(opts.data || {}), init: getInitData() });
   } else {
+    // الهيدر أولًا (مايظهرش في الـURL ولا في الـreferrer)، والـquery للتوافق.
+    opts.headers = Object.assign({}, opts.headers || {}, { 'x-init-data': getInitData() });
     path += sep + 'init=' + encodeURIComponent(getInitData());
   }
   // شبكة معلّقة ما تسيبش التطبيق في سبينر أبدي: ١٥ ثانية وبعدها رسالة واضحة
