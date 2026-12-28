@@ -5350,11 +5350,15 @@ async function liveFilesCount(env) {
   // was built. A raw COUNT(*) from D1 is only the recent slice, so adding the
   // snapshot total is what makes the number users see correct.
   let base = 0, gen = 0;
-  try {
-    const meta = await snapMeta();
-    base = Number(meta && meta.files) || 0;
-    gen = Math.floor(new Date((meta && meta.generated_at) || 0).getTime() / 1000) || 0;
-  } catch (e) { base = 0; gen = 0; }
+  for (let i = 0; i < 2 && !base; i++) {
+    try {
+      if (i) snapMetaCache = { at: 0, meta: null };
+      const meta = await snapMeta();
+      base = Number(meta && meta.files) || 0;
+      gen = Math.floor(new Date((meta && meta.generated_at) || 0).getTime() / 1000) || 0;
+    } catch (e) { base = 0; gen = 0; }
+  }
+  if (!base) return 0;
   let extra = 0;
   try {
     const r = gen
