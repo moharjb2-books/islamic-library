@@ -3523,17 +3523,29 @@ function secretEq(a, b) {
 // والكاش بيدّي عدّاد مشترك داخل نفس المركز، والـKV بيتكتب **مرة واحدة في
 // الدقيقة كحد أقصى** وعند الحجب بس — مش مع كل طلب.
 let RL_ENV = null;              // بيتظبط في بداية كل طلب
-const rlMem = new Map();        // bucket|id|minute -> count
+const rlMem = new Map();        // bucket|id|minute -> count (سريع، داخل الـisolate)
 async function bumpCounter(bucket, id, max) {
   try {
     if (!id) return false;
     const win = Math.floor(Date.now() / 60000);
     const memKey = bucket + '|' + id + '|' + win;
-    const n = (rlMem.get(memKey) || 0) + 1;
-    if (rlMem.size > 8000) rlMem.clear();
+    let n = (rlMem.get(memKey) || 0) + 1;
     rlMem.set(memKey, n);
+    if (rlMem.size > 8000) rlMem.clear();
+    // عدّاد مشترك داخل نفس مركز البيانات (الكاش مجاني، والـKV بيتكتب عند الحجب بس).
+    try {
+      if (typeof caches !== 'undefined' && caches.default) {
+        const key = new Request('https://ratelimit.internal/' + bucket + '/' + encodeURIComponent(id) + '/' + win);
+        const hit = await caches.default.match(key);
+        let shared = 0;
+        if (hit) { try { shared = (await hit.json()).n || 0; } catch (e) { shared = 0; } }
+        if (shared + 1 > n) n = shared + 1;
+        await caches.default.put(key, new Response(JSON.stringify({ n }), { headers: { 'cache-control': 'max-age=90' } }));
+        rlMem.set(memKey, n);
+      }
+    } catch (e) {}
     if (n <= max) return false;
-    // تعدّينا الحد: نسجّل علم الحجب في KV مرة واحدة لكل IP في الدقيقة.
+    // تعدّينا الحد: علم الحجب في KV مرة واحدة لكل IP في الدقيقة.
     try {
       if (RL_ENV && RL_ENV.AUDIO_KV) {
         const k = 'rl:' + bucket + ':' + id + ':' + win;
@@ -3810,7 +3822,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v62|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v63|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
