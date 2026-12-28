@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
-const APP_VERSION = 'v20261228e';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228f';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -530,7 +530,7 @@ function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
     ? `<button class="dl" onclick="download(${f.id}, true)">تحميل</button>`
-    : `<button class="dl link" onclick="openExtLib('https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_${f.id}')">فتح في البوت</button>`;
+    : `<button class="dl link" onclick="openExtLib('https://t.me/ISLAMIC_BOOKS_LIBRbot?startapp=dl_${f.id}')">فتح في البوت</button>`;
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <div class="info">
@@ -581,7 +581,7 @@ window.shareAudioBook = async function(id, fileId) {
   // معرّف فريد: book_id:file_id — أرقام الملفات بتتكرر بين الكتب
   // تليجرام بيسمح في start param بحروف وأرقام و _ - بس (مفيش نقطتين)،
   // فالفاصل بين الكتاب والملف بيبقى _
-  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=adl_' + (fid ? (id + '_' + fid) : id);
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?startapp=adl_' + (fid ? (id + '_' + fid) : id);
   // داخل تليجرام ويب navigator.share بيرجع بلا نتيجة أحيانًا: ننسخ الأول
   // ونقول للمستخدم، وبعدها نجرّب شيت المشاركة لو موجود.
   let copied = false;
@@ -593,7 +593,7 @@ window.shareAudioBook = async function(id, fileId) {
 window.shareBook = async function(id) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
   const title = (f && f.title) || 'كتاب من المكتبة الإسلامية الشاملة';
-  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=book_' + id;
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?startapp=book_' + id;
   const text = title + '\n' + url;
   if (navigator.share) {
     try { await navigator.share({ title: title, text: text, url: url }); return; }
@@ -1155,12 +1155,36 @@ function renderAudioBook() {
   document.getElementById('app').innerHTML = headerHtml('الكتب الصوتية', b.author || 'كتاب صوتي') + head + body + navHtml();
 }
 
+function viewBlob() {
+  return JSON.stringify({ tab: state.tab, q: state.q || '', audioBook: state.audioBook && state.audioBook.book ? state.audioBook.book.id : 0 });
+}
 function saveView() {
-  // الميني آب لازم يفضل شغال وهو في الخلفية: لو العميل أعاد تحميل الصفحة
-  // لما نرجع للشات، بنرجّع نفس الشاشة اللي كان عليها بدل ما نبدأ من الأول.
+  // الرجوع لنفس المكان لازم يعيش حتى لو المستخدم قفل الورقة: بنحفظ في
+  // CloudStorage بتاع تليجرام (عايش مع حسابه)، وsessionStorage كاحتياطي.
+  const blob = viewBlob();
+  try { sessionStorage.setItem('view', blob); } catch (e) {}
+  try { if (tg && tg.CloudStorage && tg.CloudStorage.setItem) tg.CloudStorage.setItem('view', blob, () => {}); } catch (e) {}
+}
+function loadView(cb) {
+  let done = false;
+  const fallback = () => {
+    if (done) return; done = true;
+    let v = null;
+    try { v = JSON.parse(sessionStorage.getItem('view') || 'null'); } catch (e) {}
+    cb(v);
+  };
   try {
-    sessionStorage.setItem('view', JSON.stringify({ tab: state.tab, q: state.q || '', audioBook: state.audioBook && state.audioBook.book ? state.audioBook.book.id : 0 }));
+    if (tg && tg.CloudStorage && tg.CloudStorage.getItem) {
+      tg.CloudStorage.getItem('view', (err, val) => {
+        if (done) return;
+        if (!err && val) { done = true; try { cb(JSON.parse(val)); } catch (e) { cb(null); } }
+        else fallback();
+      });
+      setTimeout(fallback, 1500);
+      return;
+    }
   } catch (e) {}
+  fallback();
 }
 function render() {
   if (state.isAdminView) return;
@@ -1473,9 +1497,16 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
 
 /* ================= boot ================= */
 (async function boot() {
-  // رجّع آخر شاشة كانت مفتوحة (بعد ما العميل يعيد تحميل الميني آب)
+  // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
-  try { restored = JSON.parse(sessionStorage.getItem('view') || 'null'); } catch (e) {}
+  await new Promise(res => loadView(v => { restored = v; res(); }));
+  // لينك startapp جاي من برّه: book_/adl_/dl_ بيفتحوا الحاجة نفسها
+  const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || params.get('startapp') || '';
+  if (sp) {
+    const m1 = sp.match(/^book_(\d+)$/), m2 = sp.match(/^adl_(\d+)(?:_(\d+))?$/);
+    if (m1) restored = { tab: 'search', q: '', book: Number(m1[1]) };   // مفيش صفحة كتاب منفصلة
+    else if (m2) restored = { tab: 'audio', q: '', audioBook: Number(m2[1]), file: Number(m2[2] || 0) };
+  }
   try {
     const [stats, me] = await Promise.all([api('/api/stats'), api('/api/me')]);
     // رد /api/stats ممكن يرجع {error}: مانستبدلش الحالة القديمة بيه ولا نكسر render
