@@ -3822,7 +3822,6 @@ async function handleApi(env, request, path, ctx2) {
     // الصفحة اللي رجعت أقل من المطلوب لازم الـnext بتاعها يبدأ بعد آخر عنصر
     // ظهر فعلاً، مش بعد حد الصفحة — وإلا بتضيع نتائج بين الصفحتين.
     let nextOut = sr.next == null ? null : sr.next;
-    if (nextOut != null && local.length && local.length < perPage) nextOut = off + local.length;
     const payload = { items: local.map(publicFile), hasMore, next: nextOut, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
