@@ -2165,8 +2165,821 @@ async function forcedListLegacy(env) {
   return env.MAIN_CHANNEL ? [String(env.MAIN_CHANNEL).toLowerCase()] : [];
 }
 
-// بوابة الاشتراك الإجباري اتشالت بالكامل (checkForced / checkForcedLegacy /
-// sendForced / memberCache) — مفيش أي تحقق عضوية قبل أي استخدام.
+const memberCache = new Map();  // userId -> {at, missing}; Telegram calls are the slowest hop
+// The owner removed the subscription gate: the bot is open to anyone, on every
+// path (/start, search, download, audiobooks). checkForced stays as a no-op so
+// every call site keeps working without a rewrite.
+// بوابة الاشتراك الإجباري اتشالت بالكامل — مفيش دالة تحقق عضوية.
+
+// ---------- webhook ----------
+async function handleUpdate(env, update, ctx2) {
+  const settings = await getSettings(env);
+
+  if (update.message || update.channel_post) {
+    const msg = update.message || update.channel_post;
+    const chatId = msg.chat.id;
+
+    // Channel post in a channel where the bot is admin: index with file_id
+    if (update.channel_post) {
+      // قناة تخزين الكتب: البوت أدمن فيها، فأي نسخة بتوصلها بتيجي معاها
+      // channel_post فيه file_id البوت نفسه. بنسجّله بمفتاح خاص بالرسالة
+      // عشان التنزيل المباشر جوه الميني آب يلاقيه.
+      if (String(msg.chat.id) === String(BOOKS_STORE_CHAT)) {
+        const docH = msg.document || msg.audio || msg.video;
+        const fidH = docH ? String(docH.file_id || '') : '';
+        if (fidH) { try { await env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind('bfid:' + msg.message_id, fidH).run(); } catch (e) {} }
+      }
+      // Our audiobooks storage channel: the bot is an admin there, so every
+      // forwarded file reaches it as a channel_post with a file_id the bot can
+      // re-send later. Record it and keep it out of the library index.
+      const storeName = await storeChannel(env).catch(() => '');
+      const chatU = String(msg.chat.username || '').toLowerCase();
+      if (storeName && (chatU === String(storeName).replace(/^@/, '').toLowerCase() || String(msg.chat.id) === String(storeName))) {
+        const docS = msg.document || msg.audio || msg.video;
+        const photoS = Array.isArray(msg.photo) && msg.photo.length ? msg.photo[msg.photo.length - 1] : null;
+        const fidS = docS ? String(docS.file_id || '') : (photoS ? String(photoS.file_id || '') : '');
+        if (fidS) {
+          const kind = msg.audio ? 'audio' : (msg.document ? 'document' : (photoS ? 'photo' : 'video'));
+          try {
+            await env.DB.prepare('INSERT OR REPLACE INTO audio_store(store_msg, file_id, kind, size_bytes, dur) VALUES(?,?,?,?,?)')
+              .bind(msg.message_id, fidS, kind, Number((docS && docS.file_size) || (photoS && photoS.file_size)) || 0, Number((docS && docS.duration)) || 0).run();
+            // The catalog row may have been written before this post arrived:
+            // attach the file_id now so the bot can send the file directly.
+            await env.DB.prepare('UPDATE audio_files SET file_id = ? WHERE store_msg = ? AND file_id = \'\'').bind(fidS, msg.message_id).run();
+            await env.DB.prepare('UPDATE audio_books SET cover_file_id = ? WHERE cover_msg_store = ? AND cover_file_id = \'\'').bind(fidS, msg.message_id).run();
+          } catch (e) { console.error('audio_store write failed:', (e && e.message) || e); }
+        }
+        return;
+      }
+      const doc = msg.document || msg.audio || msg.video;
+      if (doc) {
+        const username = (msg.chat.username || '').toLowerCase();
+        const title = doc.file_name || msg.caption || 'ملف';
+        const ext0 = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
+        await upsertFile(env, {
+          title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
+          ext: ext0, size_bytes: doc.file_size || 0,
+          channel: username, message_id: msg.message_id,
+          link: username ? `https://t.me/${username}/${msg.message_id}` : '',
+          file_id: doc.file_id, delivery: 'copy',
+        });
+        if (username) {
+          await env.DB.prepare(
+            'UPDATE channels SET last_message_id = MAX(last_message_id, ?), bot_member = 1 WHERE username = ?'
+          ).bind(msg.message_id, username).run();
+        }
+      }
+      return;
+    }
+
+    const from = msg.from || {};
+    defer(ctx2, trackUser(env, from));
+    if (msg.chat.type === 'private') defer(ctx2, notifyOwnerMsg(env, msg, 'رسالة خاصة للبوت'));
+
+    // Owner export ingest: Telegram Desktop result.json
+    if (msg.document && msg.chat.type === 'private' && isOwner(env, from.id) && /\.json$/i.test(msg.document.file_name || '')) {
+      await handleExportIngest(env, chatId, msg);
+      return;
+    }
+
+    // Owner link to a big export file (Drive/direct): queue for crawler pull
+    if (msg.chat.type === 'private' && isOwner(env, from.id) && msg.text && /https?:\/\/\S+/.test(msg.text) && /@([A-Za-z0-9_]{3,})/.test(msg.text)) {
+      const um = /@([A-Za-z0-9_]{3,})/.exec(msg.text);
+      const lm = /https?:\/\/\S+/.exec(msg.text);
+      const uname = um[1].toLowerCase();
+      const exists = await env.DB.prepare('SELECT username FROM channels WHERE username = ?').bind(uname).first();
+      if (exists && /(drive\.google|dropbox|docs\.google|\/result\.json|github\.com.*\/releases)/i.test(lm[0])) {
+        await env.DB.prepare('INSERT INTO export_jobs(url, channel) VALUES(?, ?)').bind(lm[0], uname).run();
+        await tg(env, 'sendMessage', { chat_id: chatId, text: `📥 سجّلت رابط التصدير لقناة @${uname}. سأفهرسه تلقائيًا في الجولة القادمة وأخبرك بالنتيجة.` });
+        return;
+      }
+    }
+
+    // Owner sends or forwards an audiobook: store it and add it to the catalog.
+    if (msg.chat.type === 'private' && isOwner(env, from.id) &&
+        (msg.audio || (msg.document && isAudioExt(extOf(msg.document.file_name || ''))))) {
+      await ingestOwnerAudio(env, settings, chatId, msg);
+      return;
+    }
+
+    // Document forwarded/sent to the bot in private: cache file_id
+    const doc = msg.document || msg.audio || msg.video;
+    if (doc && msg.chat.type === 'private') {
+      // Owner and admins go straight into the catalog. Everyone else goes to a
+      // review queue: an open path would let a stranger put a file (or malware)
+      // in front of every user.
+      if (!isOwner(env, from.id) && !(await isAdmin(env, settings, from.id))) {
+        const fwd0 = msg.forward_from_chat && msg.forward_from_chat.username
+          ? msg.forward_from_chat.username.toLowerCase() : '';
+        const title0 = doc.file_name || msg.caption || 'ملف';
+        const extP = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
+        const authorP = extractAuthor(title0, msg.caption) || '';
+        const shown = title0.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+        if (!isBookExt(extP) && !isAudioExt(extP)) {
+          await tg(env, 'sendMessage', {
+            chat_id: chatId,
+            text: '📥 الملفات المقبولة للمكتبة: PDF، EPUB، Word، أو ملف صوتي.\nابعت الكتاب بصيغة من دول وأنا أعرضه على المشرف.',
+          });
+          return;
+        }
+        if (await bumpCounter('submit', from.id, 20)) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⏳ وصلتنا ملفات كثيرة من حسابك دلوقتي. جرّب تاني بعد شوية.' });
+          return;
+        }
+        let queued = false;
+        try {
+          await withPendingTable(env, () => env.DB.prepare(
+            `INSERT INTO pending_files(user_id, user_name, title, title_norm, file_name, author, author_norm, ext, size_bytes, file_id, channel, message_id)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
+          ).bind(
+            from.id, String([from.first_name, from.last_name].filter(Boolean).join(' ') || '').slice(0, 80),
+            title0, norm(title0), String(doc.file_name || '').slice(0, 500), authorP, norm(authorP),
+            extP, Number(doc.file_size) || 0, String(doc.file_id || ''), fwd0, Number(msg.forward_from_message_id) || 0
+          ).run());
+          queued = true;
+        } catch (e) { console.error('pending insert failed:', (e && e.message) || e); }
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: queued
+            ? `📥 استلمت «${shown}».\nكتابك قيد المراجعة، وهيتضاف للمكتبة بعد موافقة المشرف.`
+            : '📥 استلمت الملف، بس التسجيل مش متاح دلوقتي. ابعت تاني بعد شوية من فضلك.',
+        });
+        return;
+      }
+      const fwd = msg.forward_from_chat && msg.forward_from_chat.username
+        ? msg.forward_from_chat.username.toLowerCase() : '';
+      // settings2 is declared further down (bot-menu section); read the cached
+      // settings here instead, or this line throws and the whole update is
+      // swallowed with no reply.
+      const ingestSettings = await getSettings(env).catch(() => null);
+      if (!ingestOpen(ingestSettings) && !sourceAllowed(fwd)) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: '⛔ الإضافة من مصادر تانية مقفولة دلوقتي من لوحة التحكم (ingest_open=0).',
+        });
+        return;
+      }
+      const title = doc.file_name || msg.caption || 'ملف';
+      const ext0 = extOf(doc.file_name || '') || (!msg.document && msg.audio ? 'audio' : '');
+      // The owner's own book also goes into the books storage channel: the bot
+      // then serves it from our copy, so the library keeps working even if the
+      // original post is deleted or the source channel disappears.
+      let bookStoreMsg = 0;
+      if (isOwner(env, from.id) && isBookExt(ext0)) {
+        try {
+          const cr = await tg(env, 'copyMessage', { chat_id: BOOKS_STORE_CHAT, from_chat_id: msg.chat.id, message_id: msg.message_id });
+          if (cr && cr.ok) bookStoreMsg = Number(cr.result.message_id) || 0;
+        } catch (e) { bookStoreMsg = 0; }
+      }
+      const row = {
+        title, file_name: doc.file_name || '', author: extractAuthor(title, msg.caption),
+        ext: ext0, size_bytes: doc.file_size || 0,
+        channel: fwd, message_id: msg.forward_from_message_id || 0,
+        link: bookStoreMsg ? '' : (fwd && msg.forward_from_message_id ? `https://t.me/${fwd}/${msg.forward_from_message_id}` : ''),
+        file_id: doc.file_id, delivery: bookStoreMsg ? 'copy' : 'file_id',
+      };
+      if (bookStoreMsg) { row.channel = String(BOOKS_STORE_CHAT); row.message_id = bookStoreMsg; }
+      let stored = true;
+      let queued = false;
+      try {
+        await upsertFile(env, row);
+      } catch (e) {
+        stored = false;
+        console.error('owner file upsert failed:', (e && e.message) || e);
+        // Never lose the book: keep it and let the minute cron write it once D1
+        // accepts writes again.
+        queued = await queueIngestRetry(env, row);
+      }
+      const bt = title.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: stored
+          ? `✅ تم إضافة كتاب «${bt}»\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\nيظهر في البحث بعد التحديث القادم (دقائق).` + await totalLine()
+          : (queued
+            ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
+            : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
+      });
+      return;
+    }
+
+    let text = (msg.text || '').trim();
+
+    // Groups: the bot stays silent unless the message starts with "بحث";
+    // the rest of the message is the query. Private chat is unchanged.
+    if (msg.chat.type === 'group' || msg.chat.type === 'supergroup') {
+      // Keyboards add invisible bidi marks around Arabic; tolerate them, the
+      // "ابحث" variant and Arabic colon. Replies go into the same forum topic.
+      const cleaned = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+      const gm = cleaned.match(/^(?:بحث|ابحث)\s*[:\-:]?\s*([\s\S]*)$/);
+      if (!gm) return;
+      msg.__threadId = msg.message_thread_id || undefined;
+      text = gm[1].trim();
+      if (!text) {
+        await tg(env, 'sendMessage', { chat_id: chatId, message_thread_id: msg.__threadId, text: 'اكتب: بحث اسم الكتاب أو المؤلف 📚' });
+        return;
+      }
+      defer(ctx2, notifyOwnerMsg(env, msg, `بحث في الجروب «${msg.chat.title || ''}»`));
+    }
+
+    // بوابة الاشتراك الإجباري اتشالت (قرار المالك 28 ديسمبر): مفيش أي تحقق
+    // من قنوات قبل الاستخدام أو قبل إرسال ملف، لا هنا ولا في الكولباكات.
+
+    if (text.startsWith('/start')) {
+      const param = text.split(' ')[1] || '';
+      // Admin claim: /start admin_<code>
+      // Admin claim: /start admin_<code>. Refuse when no code is configured:
+      // otherwise the literal word "undefined" would grant admin to anyone.
+      if (env.ADMIN_SETUP_CODE && secretEq(param, 'admin_' + env.ADMIN_SETUP_CODE)) {
+        await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE user_id = ?').bind(from.id).run();
+        const ids = (settings.admin_ids || '').split(',').map(x => x.trim()).filter(Boolean);
+        if (!ids.includes(String(from.id))) {
+          ids.push(String(from.id));
+          await setSetting(env, 'admin_ids', ids.join(','));
+        }
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: '👑 تم تفعيل صلاحية المشرف لحسابك. افتح لوحة التحكم من زر الإعدادات في التطبيق.',
+        });
+        return;
+      }
+      // Share link for one audio file: /start adl_<audioFileId>. Separate from
+      // dl_ because the same number exists in files (books) and audio_files,
+      // so a shared audiobook used to deliver a different PDF book.
+      if (param.startsWith('adl_')) {
+        // adl_<bookId>:<fileId> — معرّف فريد: أرقام الملفات بتتكرر بين الكتب،
+        // فالمشاركة لازم تحمل الكتاب كمان. adl_<fileId> القديم لسه شغال.
+        const spec = param.slice(4);
+        const pair = spec.match(/^(\d+)[:_](\d+)$/);   // تليجرام بيسمح بـ _ بس في start param، و: للروابط القديمة
+        if (pair) {
+          const bId = parseInt(pair[1], 10), fId = parseInt(pair[2], 10);
+          const rowP = await audioFileInBook(env, bId, fId);
+          if (rowP) {
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '🎧 جاري إرسال الملف الصوتي:' });
+            return deliverAudio(env, settings, chatId, rowP);
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الجزء مش موجود في الكتاب ده. افتح الكتاب من التطبيق واختار الجزء تاني.' });
+          return;
+        }
+        const afid = parseInt(spec, 10);
+        if (Number.isFinite(afid) && afid > 0) {
+          let arow = await kvAudioFile(env, afid);
+          if (!arow && !(await kvAudioIndex(env))) {
+            try { arow = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(afid).first(); } catch (e) { arow = null; }
+          }
+          if (arow) {
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '🎧 جاري إرسال الملف الصوتي:' });
+            const sent = await deliverAudio(env, settings, chatId, arow);
+            // الميني آب يتفتح من زرار جوه المحادثة (مش لينك) والشات شغال وراه
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 تفتح المكتبة من هنا:',
+              reply_markup: { inline_keyboard: [[{ text: '🔍 افتح المكتبة', web_app: { url: miniUrl(env) } }]] } });
+            return sent;
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الملف الصوتي مش موجود دلوقتي.' });
+          return;
+        }
+      }
+      // Share link for an audiobook: /start a_<bookId> — deliver the book's files.
+      if (param.startsWith('a_')) {
+        const aid = parseInt(param.slice(2), 10);
+        if (Number.isFinite(aid) && aid > 0) {
+          let book = extraBook(aid) || (await kvAudioBook(env, aid));
+          let afiles = book ? (book.files || []) : [];
+          if (!book) {
+            try {
+              const ob = await env.DB.prepare('SELECT * FROM audio_books WHERE id = ?').bind(aid).first();
+              if (ob) {
+                book = ob;
+                const ofs = await env.DB.prepare('SELECT * FROM audio_files WHERE book_id = ? ORDER BY ord, id').bind(aid).all();
+                afiles = ofs.results || [];
+              }
+            } catch (e) { snapNote(); }
+          }
+          if (book && afiles.length) {
+            await tg(env, 'sendMessage', {
+              chat_id: chatId,
+              text: '🎧 ' + String(book.title || 'كتاب صوتي').slice(0, 120) + '\n\n' + afiles.length + ' ملف — جاري الإرسال:',
+            });
+            for (const f of afiles.slice(0, 12)) {
+              try { await deliverAudio(env, settings, chatId, f); } catch (e) {}
+            }
+            return;
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الكتاب الصوتي مش موجود دلوقتي.' });
+          return;
+        }
+      }
+      // Deep link delivery: /start dl_<id> or /start book_<id> (share links)
+      if (param.startsWith('dl_') || param.startsWith('book_')) {
+        const id = parseInt(param.replace(/^(dl_|book_)/, ''), 10);
+        if (Number.isFinite(id) && id > 0) {
+          let file = null;
+          if (id >= NEW_BASE) {
+            // Books added to the bundle after the snapshot was built (a share
+            // link for one of them used to answer "not in the library").
+            const fresh = recentById(id);
+            if (fresh) {
+              file = Object.assign({}, fresh, {
+                message_id: fresh.msg,
+                delivery: fresh.stored ? 'copy' : undefined,
+                link: fresh.stored ? '' : 'https://t.me/' + fresh.channel + '/' + fresh.msg,
+              });
+            }
+          } else {
+            file = await getFileById(env, id);
+          }
+          if (file) {
+            defer(ctx2, tg(env, 'setChatMenuButton', {
+              chat_id: chatId,
+              menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } },
+            }));
+            await tg(env, 'sendMessage', {
+              chat_id: chatId,
+              text: param.startsWith('book_') ? '📚 الكتاب المطلوب من رابط المشاركة:' : '📥 جاري إرسال الكتاب:',
+              // الشات يفضل شغال ورا الميني آب: الزرار بيفتح المكتبة فوق المحادثة
+              reply_markup: { inline_keyboard: [[{ text: '🔍 افتح المكتبة', web_app: { url: miniUrl(env) } }]] },
+            });
+            return deliverFile(env, settings, chatId, file);
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الكتاب مش موجود في المكتبة دلوقتي (يمكن اتحذف أو الرابط قديم).' });
+        }
+      }
+      // Telegram refuses to keep a default web_app menu button on a fresh bot
+      // (getChatMenuButton falls back to "commands"), so give every chat its
+      // own blue "بحث في المكتبة" button the first time it opens the bot.
+      defer(ctx2, tg(env, 'setChatMenuButton', {
+        chat_id: chatId,
+        menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } },
+      }));
+      // /start العادي بيغطي الترحيب، فمش محتاجين ترحيب الميني آب كمان.
+      try { await env.DB.prepare('UPDATE users SET mini_welcomed = 1 WHERE user_id = ?').bind(from.id).run(); } catch (e) {}
+      return sendWelcome(env, settings, chatId);
+    }
+
+    // ---- broadcast (admin): /broadcast <text> or caption on media ----
+    const bsrc = text || (msg.caption || '');
+    if (bsrc.startsWith('/broadcast') && msg.chat.type === 'private') {
+      if (!(await isAdmin(env, settings, from.id))) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمشرف فقط.' });
+        return;
+      }
+      const body = bsrc.replace(/^\/broadcast\s*/, '').trim();
+      const media = msg.photo ? { kind: 'photo', file_id: msg.photo[msg.photo.length - 1].file_id }
+        : msg.document ? { kind: 'document', file_id: msg.document.file_id }
+        : msg.audio ? { kind: 'audio', file_id: msg.audio.file_id }
+        : msg.video ? { kind: 'video', file_id: msg.video.file_id } : null;
+      if (!body && !media) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'اكتب: /broadcast متن الرسالة\nأو أرسل صورة/ملفًا بكابشن يبدأ بـ /broadcast' });
+        return;
+      }
+      const kind = media ? media.kind : 'text';
+      const fid = media ? media.file_id : '';
+      const r = await env.DB.prepare(
+        "INSERT INTO broadcasts(admin_id, kind, text, file_id, status) VALUES(?,?,?,?, 'draft')"
+      ).bind(from.id, kind, body, fid).run();
+      const bid = r.meta.last_row_id;
+      const cnt = await env.DB.prepare('SELECT COUNT(*) AS c FROM users WHERE blocked = 0').first();
+      // preview: show the content itself
+      if (kind === 'text') {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '👀 معاينة:\n\n' + body });
+      } else {
+        const m = { photo: 'sendPhoto', document: 'sendDocument', audio: 'sendAudio', video: 'sendVideo' }[kind];
+        await tg(env, m, { chat_id: chatId, [kind]: fid, caption: '👀 معاينة:\n\n' + body });
+      }
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: `📣 سيتم إرسال هذه الرسالة إلى ${cnt.c} مستخدم.\nالتأكيد؟`,
+        reply_markup: { inline_keyboard: [[
+          { text: '✅ تأكيد الإرسال', callback_data: 'bc_go:' + bid },
+          { text: '❌ إلغاء', callback_data: 'bc_no:' + bid },
+        ]] },
+      });
+      return;
+    }
+
+    if (text === '/admin') {
+      if (await isAdmin(env, settings, from.id)) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: '🛠 لوحة التحكم:',
+          reply_markup: { inline_keyboard: [
+            [{ text: '🛠 فتح لوحة التحكم', web_app: { url: miniUrl(env, 'admin=1') }, style: 'primary', icon_custom_emoji_id: ICON.info }],
+            ...(isOwner(env, from.id) ? [[
+              { text: '🎧 إضافة كتاب صوتي', callback_data: 'add_audio' },
+              { text: '📚 إضافة كتب PDF', callback_data: 'add_pdf' },
+            ]] : []),
+          ] },
+        });
+      } else {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمشرف فقط.' });
+      }
+      return;
+    }
+
+    if (text && !text.startsWith('/')) {
+      // Plain search in chat
+      if (text.length > 200) text = text.slice(0, 200);
+      const wait = AUDIO_WAIT.get(chatId);
+      if (wait && Date.now() - wait.at < 300000) {
+        AUDIO_WAIT.delete(chatId);
+        const rq = await audioSearchBooks(env, text, 0, 8).catch(() => ({ books: [], hasMore: false, total: 0 }));
+        if (!rq.books.length) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: `🎧 مفيش كتاب صوتي بالاسم «${text}».\nجرّب كلمة تانية أو اسم القارئ.` });
+          return;
+        }
+        const acl = cardListAudio(rq.books);
+        const akb = acl.rows;
+        if (rq.hasMore) akb.push([{ text: '⬇️ عرض المزيد', callback_data: 'abs:8', style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+        akb.push([msg.chat.type === 'private'
+          ? { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }
+          : { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }]);
+        AUDIO_LAST.set(chatId, { q: text, at: Date.now() });
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          message_thread_id: msg.__threadId,
+          text: acl.listText || '📚',
+          reply_markup: { inline_keyboard: akb },
+        });
+        return;
+      }
+      text = stripLeadingBookWord(text);
+      if (isBlockedQuery(settings, text)) {
+        await tg(env, 'sendMessage', { chat_id: chatId, message_thread_id: msg.__threadId, text: BLOCKED_REPLY });
+        return;
+      }
+      const perPage = parseInt(settings.per_page, 10) || 10;
+      rememberQuery(chatId, text);
+      const audioAsked = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(text);
+      let searchQ = text;
+      let found = await searchFiles(env, searchQ, 'all', 0, perPage, audioAsked).catch(() => ({ items: [], hasMore: false }));
+      // searchFiles already cleans and orders the page; a second polishLocal here
+      // pulled the owner's channel back to the top and made the bot disagree
+      // with the mini app for the same query.
+      let local = (found.items || []).slice();
+      // Nothing found: a short query is usually a typo'd title, so it keeps the
+      // "هل تقصد" path. A phrase (4+ words) gets the smart retry with the words
+      // that carry meaning, which is what he asked for.
+      let smartQ = null;
+      if (!local.length && !audioAsked && text.trim().split(/\s+/).length >= 4) {
+        const hit = await smartSearch(env, text, perPage, audioAsked).catch(() => null);
+        if (hit) { searchQ = hit.q; smartQ = hit.q; found = hit; local = polishLocal(hit.items, env.MAIN_CHANNEL); }
+      }
+      const { hasMore } = found;
+      rememberQuery(chatId, searchQ);
+      defer(ctx2, logSearch(env, from.id, searchQ, local.length, true));
+      // External sites come LAST: only fetched when this page is also the final
+      // page (no عرض المزيد), or when there are no local results at all.
+      const needExt = !audioAsked && (!local.length || !hasMore);
+      const [ajAll, iaAll, kbAll] = needExt ? await Promise.all([
+        ajSearch(env, searchQ, 3).catch(() => []),
+        wqSearch(env, searchQ, 3).catch(() => []),
+        kbSearch(env, searchQ, 3).catch(() => []),
+      ]) : [[], [], []];
+      const extCap = local.length ? 2 : 3;
+      const okT = x => x && !garbledTitle(x.title);
+      const aj = (ajAll || []).filter(okT).slice(0, extCap);
+      const ext = (iaAll || []).filter(okT).slice(0, extCap);
+      const kbk = (kbAll || []).filter(okT).slice(0, extCap);
+      if (!local.length) {
+        const sug = await suggestTitles(env, text, 3).catch(() => []);
+        const kb = (sug || []).filter(g => g && g.title && g.id).map(g => [{ text: `🔎 ${String(g.title).slice(0, 45)}`, callback_data: 'sq:' + g.id, style: 'primary', icon_custom_emoji_id: ICON.search }]);
+        for (const row of extRows(aj, ext, kbk)) kb.push(row);
+        // generic site buttons (الشاملة/الوقفية/إسلام هاوس/الدرر السنية) removed at the owner's request; restore: for (const row of extLibRows(text)) kb.push(row);
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          message_thread_id: msg.__threadId,
+          text: `🔍 لم أجد نتائج مطابقة لـ«${text}».`
+            + (sug.length ? '\n\nهل تقصد:' : '')
+            + extText(aj, ext, kbk)
+            + (!sug.length && !aj.length && !ext.length && !kbk.length ? '\nجرّب اسمًا أقصر أو جزءًا من اسم الكتاب أو المؤلف.' : ''),
+          reply_markup: kb.length ? { inline_keyboard: kb } : undefined,
+        });
+        return;
+      }
+      const __cl = cardList(local, f => String(f.title));
+      const keyboard = __cl.rows;
+      if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(found.next == null ? local.length : found.next, searchQ), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+      else for (const row of extRows(aj, ext, kbk)) keyboard.push(row);
+      // Telegram rejects web_app buttons in groups (BUTTON_TYPE_INVALID):
+      // there the button deep-links to the bot's Mini App over plain t.me.
+      keyboard.push([msg.chat.type === 'private'
+        ? { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }
+        : { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }]);
+      const sr = await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        message_thread_id: msg.__threadId,
+        // Cards only: no header line, no per-source headers. Telegram needs
+        // non-empty text, so it is a single neutral emoji. The buttons are one
+        // ordered list: his channel, other channels, aljam3, ketabonline.
+        // Cards only. The one exception: when the bot quietly searched a part
+        // of the phrase instead, it says which words it used.
+        text: __cl.listText ? (smartQ ? '🔍 ' + smartQ + '\n\n' : '') + __cl.listText : (smartQ ? '🔍 ' + smartQ : '📚'),
+        reply_markup: { inline_keyboard: keyboard },
+      });
+      if (msg.chat.type !== 'private' && sr && !sr.ok) {
+        console.error('group sendMessage failed:', sr.description || sr);
+      }
+      return;
+    }
+  }
+
+  if (update.callback_query) {
+    const cb = update.callback_query;
+    const data = cb.data || '';
+    const chatId = cb.message ? cb.message.chat.id : cb.from.id;
+    const settings2 = await getSettings(env);
+    if (data === 'add_audio' || data === 'add_pdf') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      if (!isOwner(env, cb.from.id)) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمالك فقط.' });
+        return;
+      }
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: data === 'add_audio'
+          ? '🎧 إضافة كتاب صوتي:\n\nابعت أو حوّل الملف الصوتي هنا. هحفظه في قناة الصوتيات، وآخد الوصف من الكابشن بتاع المصدر زي ما هو، وأحط غلافه من الصورة المصاحبة أو صورة الملف نفسه.\n\nأحسن حاجة: حوّل البوست الأصلي كامل (الصوت + الكابشن) عشان الوصف والغلاف ييجوا معاه.'
+          : '📚 إضافة كتب PDF:\n\nابعت الملف (PDF / EPUB / Word) هنا. هينزل في قناة الكتب ويتضاف للكتالوج بعنوانه ووصفه من اسم الملف والكابشن.',
+      });
+      return;
+    }
+
+    if (data === 'help') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: 'ℹ️ طريقة الاستخدام:\n\n1. أرسل اسم الكتاب أو المؤلف في المحادثة مباشرة.\n2. اختر النتيجة المناسبة ليصلك الملف فورًا.\n3. أو افتح صفحة البحث لتصفية النتائج حسب النوع (PDF، EPUB، Word، صوتي) والحجم.\n4. يمكنك أيضًا إعادة توجيه أي ملف إلى البوت ليُضاف إلى المكتبة.',
+      });
+      return;
+    }
+    if (data === 'latest') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      const { items } = await searchFiles(env, '', 'all', 0, parseInt(settings2.per_page, 10) || 10);
+      if (!items.length) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'لا توجد إضافات بعد. المكتبة قيد الفهرسة.' });
+        return;
+      }
+      const __cl = cardList(items, f => String(f.title));
+      const keyboard = __cl.rows;
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '📚 أحدث الإضافات:' + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
+      return;
+    }
+    if (data === 'favs') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      let items = [];
+      try {
+        const rows = await env.DB.prepare(
+          'SELECT f.* FROM favorites v JOIN files f ON f.id = v.file_id WHERE v.user_id = ? ORDER BY v.created_at DESC LIMIT 10'
+        ).bind(cb.from.id).all();
+        items = rows.results || [];
+      } catch (e) { snapNote(); }
+      if (!items.length) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفضلتك فارغة. أضف كتبًا إليها من صفحة البحث بالضغط على ☆.' });
+        return;
+      }
+      const __cl = cardList(items, f => (f.title || f.file_name));
+      const keyboard = __cl.rows;
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '⭐ المفضلة:' + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
+      return;
+    }
+    // ---------- audiobooks: search inside the section ----------
+    if (data === 'abq') {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      AUDIO_WAIT.set(chatId, { at: Date.now() });
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🔍 اكتب اسم الكتاب الصوتي أو اسم القارئ، وأنا أدوّر لك في الصوتيات بس.',
+      });
+      return;
+    }
+
+    // ---------- audiobooks: paging a search result ----------
+    if (data.startsWith('abs:')) {
+      const aoff = Math.max(0, parseInt(data.slice(4), 10) || 0);
+      const last = AUDIO_LAST.get(chatId);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      if (!last || Date.now() - last.at > 900000) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🔍 اكتب اسم الكتاب الصوتي أو القارئ من جديد.' });
+        AUDIO_WAIT.set(chatId, { at: Date.now() });
+        return;
+      }
+      const rq = await audioSearchBooks(env, last.q, aoff, 8).catch(() => ({ books: [], hasMore: false }));
+      const acl = cardListAudio(rq.books);
+      const akb = acl.rows;
+      if (rq.hasMore) akb.push([{ text: '⬇️ عرض المزيد', callback_data: 'abs:' + (aoff + 8), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+      await tg(env, 'sendMessage', { chat_id: chatId, text: acl.listText || '📚', reply_markup: akb.length ? { inline_keyboard: akb } : undefined });
+      return;
+    }
+
+    // ---------- audiobooks: list -> book -> file ----------
+    if (data === 'abooks' || data.startsWith('abp:')) {
+      const off = data.startsWith('abp:') ? Math.max(0, parseInt(data.slice(4), 10) || 0) : 0;
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      let r = { books: [], hasMore: false };
+      try { r = await audioSearchBooks(env, '', off, 8); } catch (e) { snapNote(); }
+      if (!r.books.length) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: off ? 'لا مزيد من الكتب.' : 'قسم الكتب الصوتية بيتجهّز دلوقتي. جرّب تاني بعد شوية.' });
+        return;
+      }
+      const rows = r.books.map(b => ([{
+        text: `🎧 ${String(b.title || '').replace(/\s+/g, ' ').slice(0, 58)}` + (b.files > 1 ? ` (${b.files} ملف)` : ''),
+        callback_data: 'abk:' + b.id,
+        style: 'primary',
+      }]));
+      const nav = [];
+      if (off > 0) nav.push({ text: '⬅️ السابق', callback_data: 'abp:' + Math.max(0, off - 8) });
+      if (r.hasMore) nav.push({ text: 'التالي ➡️', callback_data: 'abp:' + (off + 8) });
+      if (nav.length) rows.push(nav);
+      rows.push([{ text: '🔍 بحث في الصوتيات', callback_data: 'abq' }]);
+      const total = await audioCount(env);
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: `🎧 الكتب الصوتية${total ? ` (${total} كتاب)` : ''}\n\nاختر كتابًا — تُرسل ملفاته كاملة عند الطلب:`,
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
+
+    if (data.startsWith('abk:')) {
+      const parts = data.split(':');
+      const bid = parseInt(parts[1], 10);
+      const off = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      let r = null;
+      try { r = await audioBookOne(env, bid); } catch (e) { snapNote(); }
+      if (!r) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الكتاب مش موجود.' });
+        return;
+      }
+      const b = r.book, files = r.files;
+      const rawTitle = String(b.title || '');
+      const head = `🎧 ${cleanBookTitle(rawTitle)}` + (b.author ? `\n🎙 ${b.author}` : '')
+        + `\n\n📁 ${files.length} ملف · ⏱ ${fmtDur(b.total_dur)} · 💾 ${fmtSize(b.total_size)}`;
+      if (off === 0) {
+        // The cover: the bot's own copy when the covers have been pulled, else
+        // the channel's cover post copied straight out of the source channel.
+        let sent = false;
+        if (b.cover_file_id) {
+          const ph = await tg(env, 'sendPhoto', { chat_id: chatId, photo: b.cover_file_id, caption: head.slice(0, 1000) });
+          sent = Boolean(ph && ph.ok);
+        }
+        if (!sent && b.cover_msg) {
+          const cp = await tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: '@' + (b.ch || AUDIO_CH), message_id: b.cover_msg });
+          sent = Boolean(cp && cp.ok);
+        }
+        if (sent && b.header && b.header !== rawTitle) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: String(b.header).slice(0, 3800) });
+        }
+      }
+      if (off === 0 && !b.cover_file_id && !b.cover_msg) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: head + '\n\nاختر الملف اللي تحمله:' });
+      }
+      const page = files.slice(off, off + 20);
+      const rows = page.map(f => {
+        const label = String(f.descr || f.title || f.file_name || 'ملف').replace(/\s+/g, ' ').trim();
+        return [{ text: `${f.ord + 1}. ${label.slice(0, 52)} · ${fmtSize(f.size_bytes)}`, callback_data: 'abf:' + f.id }];
+      });
+      const nav = [];
+      if (off > 0) nav.push({ text: '⬅️ السابق', callback_data: `abk:${bid}:${Math.max(0, off - 20)}` });
+      if (files.length > off + 20) nav.push({ text: 'التالي ➡️', callback_data: `abk:${bid}:${off + 20}` });
+      if (nav.length) rows.push(nav);
+      if (rows.length) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: files.length > 20 ? `ملفات الكتاب (${off + 1}–${Math.min(files.length, off + 20)} من ${files.length}):` : 'ملفات الكتاب:',
+          reply_markup: { inline_keyboard: rows },
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith('abf:')) {
+      const aid = parseInt(data.slice(4), 10);
+      let f = null;
+      try { f = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { snapNote(); }
+      if (!f) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'الملف مش موجود', show_alert: true });
+        return;
+      }
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: '📤 جارٍ إرسال الملف...' });
+      return deliverAudio(env, settings2, chatId, f);
+    }
+
+    if (data.startsWith('bc_go:') || data.startsWith('bc_no:')) {
+      const bid = parseInt(data.split(':')[1], 10);
+      if (!(await isAdmin(env, settings2, cb.from.id))) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'للمشرف فقط', show_alert: true });
+        return;
+      }
+      if (data.startsWith('bc_no:')) {
+        await env.DB.prepare("UPDATE broadcasts SET status = 'canceled' WHERE id = ?").bind(bid).run();
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'أُلغي الإرسال' });
+        return;
+      }
+      await env.DB.prepare("UPDATE broadcasts SET status = 'pending', cursor = 0 WHERE id = ? AND status = 'draft'").bind(bid).run();
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: '📣 بدأ الإرسال... ستصلك النتيجة هنا' });
+      await runBroadcastChunk(env, bid);
+      return;
+    }
+    if (data === 'recheck') {
+      // مفيش بوابة اشتراك؛ الزرار بقى مجرد إعادة ترحيب
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: '✅ المكتبة مفتوحة للجميع' });
+      await sendWelcome(env, settings2, chatId);
+      return;
+    }
+    if (data.startsWith('more:')) {
+      const parts = data.split(':');
+      const off = parseInt(parts[1], 10) || 0;
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      let q = parts[2] ? b64uDecode(parts[2]) : '';
+      if (!q) q = recallQuery(chatId) || recallQuery(cb.from.id) || await recallQueryCached(chatId);
+      let last = { q };
+      if (!last.q) {
+        try {
+          last = await env.DB.prepare(
+            'SELECT q FROM searches WHERE user_id = ? AND results > 0 ORDER BY id DESC LIMIT 1'
+          ).bind(cb.from.id).first();
+        } catch (e) { snapNote(); }
+      }
+      if (!last || !last.q) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'أرسل كلمة البحث من جديد لمتابعة النتائج.' });
+        return;
+      }
+      const perPage3 = parseInt(settings2.per_page, 10) || 10;
+      const audioAsked3 = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(last.q);
+      const { items: rawItems, hasMore, next: nextOff3 } = await searchFiles(env, last.q, 'all', off, perPage3, audioAsked3);
+      const items = polishLocal(rawItems, env.MAIN_CHANNEL);
+      // External sites appear only at the very end of paging.
+      let extLastRows = [];
+      if (!hasMore && !audioAsked3) {
+        const [ajAll3, iaAll3, kbAll3] = await Promise.all([
+          ajSearch(env, last.q, 3),
+          wqSearch(env, last.q, 3),
+          kbSearch(env, last.q, 3),
+        ]);
+        extLastRows = extRows((ajAll3 || []).slice(0, 2), (iaAll3 || []).slice(0, 2), (kbAll3 || []).slice(0, 2));
+      }
+      if (!items.length) {
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: extLastRows.length ? 'انتهت نتائج المكتبة ✅\n\n🌐 ودي نتائج من المواقع الخارجية:' : 'انتهت النتائج ✅',
+          reply_markup: extLastRows.length ? { inline_keyboard: extLastRows } : undefined,
+        });
+        return;
+      }
+      const __cl = cardList(items, f => (f.title || f.file_name));
+      const keyboard = __cl.rows;
+      if (hasMore) keyboard.push([{ text: '⬇️ عرض المزيد', callback_data: moreData(nextOff3 == null ? off + items.length : nextOff3, last.q), style: 'primary', icon_custom_emoji_id: ICON.dl }]);
+      else for (const row of extLastRows) keyboard.push(row);
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: (__cl.listText || '📚')
+          + (!hasMore && extLastRows.length ? '\n\n🌐 ودي نتائج من المواقع الخارجية:' : ''),
+        reply_markup: { inline_keyboard: keyboard },
+      });
+      return;
+    }
+    if (data.startsWith('sq:')) {
+      const id = parseInt(data.slice(3), 10);
+      const f = await getFileById(env, id);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+      if (!f) return;
+      const q2 = f.title.split(/\s+/).slice(0, 5).join(' ');
+      const perPage2 = parseInt(settings2.per_page, 10) || 10;
+      const { items } = await searchFiles(env, q2, 'all', 0, perPage2);
+      defer(ctx2, logSearch(env, cb.from.id, q2, items.length));
+      if (!items.length) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: `🔍 لم أجد نتائج مطابقة لـ«${q2}».\nجرّب اسمًا أقصر أو جزءًا من اسم الكتاب أو المؤلف.` });
+        return;
+      }
+      const __cl = cardList(items, f2 => (f2.title || f2.file_name));
+      const keyboard = __cl.rows;
+      await tg(env, 'sendMessage', { chat_id: chatId, text: `🔍 نتائج «${q2}»:` + (__cl.listText ? '\n\n' + __cl.listText : ''), reply_markup: { inline_keyboard: keyboard } });
+      return;
+    }
+    if (data.startsWith('dl:')) {
+      const id = parseInt(data.slice(3), 10);
+      // Bundle-only books (ids from NEW_BASE up) are not in the snapshot/D1
+      // catalog: resolving them here is what makes their card's download button
+      // work instead of answering "الملف لم يعد متاحًا".
+      let file = null;
+      if (id >= NEW_BASE) {
+        const fresh = recentById(id);
+        if (fresh) file = Object.assign({}, fresh, { message_id: fresh.msg,
+          delivery: fresh.stored ? 'copy' : undefined,
+          link: fresh.stored ? '' : 'https://t.me/' + fresh.channel + '/' + fresh.msg });
+      } else {
+        file = await getFileById(env, id);
+      }
+      if (!file) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'الملف لم يعد متاحًا', show_alert: true });
+        return;
+      }
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: '📤 جارٍ إرسال الملف...' });
+      return deliverFile(env, settings, chatId, file);
+    }
+    await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
+  }
+}
+
 
 async function sendWelcome(env, settings, chatId) {
   const text =
