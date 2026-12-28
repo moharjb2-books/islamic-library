@@ -147,8 +147,11 @@ def catalog_checks():
     # ٨) غلاف حقيقي (jpeg) لأحدث كتاب، ونص الكارت داخل الكادر لو الغلاف مولّد
     cover_ok = False; cover_note = 'no id'
     svg_fit = True; svg_note = ''
-    for it in latest[:3]:
-        bid = int(it.get('id') or 0)
+    # بنختبر مسار الغلاف على كتب معروف إن ليها غلاف مخزّن (file_id)، مش على
+    # أي كتاب: معظم الكتب لسه من غير غلاف وده مش عيب في النشر.
+    cover_probe = [900001815, 900001812, 117668, 900001814] + [int(x.get('id') or 0) for x in latest[:3]]
+    for bid in cover_probe:
+        if not bid: continue
         if not bid: continue
         st3, ct3, b3 = http(B + '/cover/book/%d?gate=%d' % (bid, int(time.time())), timeout=25)
         cover_note = '%s %s %dB' % (st3, ct3, len(b3))
