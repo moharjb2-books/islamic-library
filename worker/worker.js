@@ -3642,14 +3642,15 @@ async function handleFileStream(env, request) {
 const DEDUPE_REMOVED = 117428;   // مقاس من الـsnapshot: 66,045 مجموعة
 function dedupeKeyOf(row) {
   if (!row) return '';
-  const nm = String(row.file_name || '').trim().toLowerCase();
-  const sz = Number(row.size_bytes || 0);
-  if (sz <= 0) return '';
+  // المفتاح = العنوان المنظّف + الصيغة. نفس الكتاب مرفوع كذا مرة بيتشال،
+  // والمجلدات تفضل منفصلة لأن أرقامها جزء من العنوان.
+  const nm = String(row.title || row.file_name || '').trim().toLowerCase().replace(/\.[a-z0-9]{2,5}$/, '');
+  if (!nm) return '';
   const clean = nm.replace(/[\u064B-\u0652\u0640]/g, '')
     .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
     .replace(/\s+/g, ' ').trim();
-  if (clean.length < 4) return '';
-  return clean + '|' + sz;
+  if (clean.length < 6) return '';
+  return clean + '|' + String(row.ext || '').toLowerCase();
 }
 function dedupeRows(rows) {
   // مطابقة الاسم+الحجم بالظبط = نفس الملف مرفوع أكتر من مرة (مش طبعة تانية).
