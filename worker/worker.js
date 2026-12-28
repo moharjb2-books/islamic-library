@@ -614,7 +614,7 @@ async function fuzzyFill(q, pool, ext, includeAudio, want) {
   }
   return out;
 }
-async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
+async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
   // Paging cursor: offset = startPos * 1000 + offsetInWindow. Window 0 (startPos 0)
   // keeps the old plain offsets. Each window scans a bounded slice of the match
   // list (chunk budget), so every match is reachable page after page while one
@@ -704,8 +704,24 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
   const pool = [];
   const seenT = new Set();
   const touched = new Set();  // chunk indexes this query is allowed to read
-  let i = startPos;
-  let stopPos = startPos;
+  // keyset: العميل بيبعت آخر id شافه، وبنبدأ المشي من عنده بالظبط — مفيش
+  // إزاحة، فمفيش صفحة ناقصة ولا عنصر بيتكرر ولا بيتوه.
+  let cursorPos = startPos;
+  if (afterId) {
+    let lo = 0, hi = total - 1, ans = total;   // ans = أول فهرس id >= afterId
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const g = cand[mid];
+      const ci = Math.floor(g / 500);
+      const ch = await snapChunk(ci).catch(() => null);
+      const rr = ch && ch[g % 500];
+      const idm = rr ? Number(rr[0]) : 0;
+      if (idm >= afterId) { ans = mid; hi = mid - 1; } else { lo = mid + 1; }
+    }
+    cursorPos = Math.max(0, total - ans);
+  }
+  let i = cursorPos;
+  let stopPos = cursorPos;
   let spent = false;
   while (i < total && pool.length < POOL_MAX && i < SCAN_MAX + startPos) {
     // Look ahead over the next batch and pull every chunk it needs in parallel:
@@ -754,8 +770,12 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
   // match list, until every candidate has been scanned.
   const more = stopPos < total && stopPos < SCAN_MAX + startPos + 1 && !fuzzy;
   let next = null;
-  if (offset + limit < sortedAll.length) next = startPos * 1000 + offset + limit;
-  else if (more) next = stopPos * 1000;
+  const pageRows = sortedAll.slice(offset, offset + limit);
+  if (pageRows.length) {
+    // المؤشر الجديد = آخر id ظهر في الصفحة
+    if (offset + limit < sortedAll.length) next = Number(pageRows[pageRows.length - 1].id) || null;
+    else if (more) next = Number(pageRows[pageRows.length - 1].id) || null;
+  }
   const hasMore = next !== null;
   // العدّاد لازم يعبّر عن كل المطابقات مش عن الشريحة اللي اتفحصت في الصفحة دي،
   // وإلا بيطلع أقل من عدد الكروت نفسها.
@@ -1743,7 +1763,7 @@ async function smartSearch(env, text, perPage, audioAsked) {
   return null;
 }
 
-async function searchFiles(env, q, ext, offset, limit, includeAudio) {
+async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
   // The static snapshot is the permanent catalog base: it holds every row from
   // the complete D1 dump plus every staged export (341k+), so a D1 daily cap,
   // a reset or a partial re-ingest can never shrink what users can find or the
@@ -1752,7 +1772,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
   // them into the base.
   let base = null;
   if (Date.now() - snapBaseDown > 5000) {
-    try { base = await snapSearch(q, ext, offset, limit, includeAudio); }
+    try { base = await snapSearch(q, ext, offset, limit, includeAudio, afterId || 0); }
     catch (e) { snapBaseDown = Date.now(); }  // snapshot unreachable: serve from D1
   }
   if (!base) {
@@ -3739,6 +3759,7 @@ async function handleApi(env, request, path, ctx2) {
     const q = stripLeadingBookWord((url.searchParams.get('q') || '').slice(0, 120));
     const ext = url.searchParams.get('ext') || 'all';
     const off = parseInt(url.searchParams.get('off') || '0', 10) || 0;
+    const after = parseInt(url.searchParams.get('after') || '0', 10) || 0;
     if (q && isBlockedQuery(settings, q)) {
       return json({ items: [], hasMore: false, next: null, counts: null, suggestions: null, external: [], blocked: true, message: BLOCKED_REPLY });
     }
@@ -3750,7 +3771,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v48|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v49|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3762,7 +3783,7 @@ async function handleApi(env, request, path, ctx2) {
     }
     const tSearch = Date.now();
     let usedQ = q;
-    let sr = await searchFiles(env, usedQ, ext, off, perPage);
+    let sr = await searchFiles(env, usedQ, ext, off, perPage, false, after);
     if (q && off === 0 && !(sr.items || []).length && ext !== 'audio'
         && q.trim().split(/\s+/).length >= 4) {
       const hit = await smartSearch(env, q, perPage, false).catch(() => null);
