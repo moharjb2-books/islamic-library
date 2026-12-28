@@ -50,10 +50,25 @@ def expected_version():
     return m.group(1) if m else ''
 
 async def telegram_checks():
+    # بوابة النشر ممنوعة تستخدم حساب محمد: الاستخدام الآلي الكتير عليه عمله
+    # FloodWait ساعات، ومحمد حسّ إن البوت واقع. بنستخدم حساب نور (حساب الرفع).
     from telethon import TelegramClient
+    from telethon.errors import FloodWaitError
     sess = '/tmp/gate_%d.session' % os.getpid()
     import shutil
-    shutil.copy('/home/sandbox/quraa/mohamed.session', sess)
+    # لو تليجرام فرض FloodWait قبل كده، مانلمسش الحساب تاني لحد ما يخلص.
+    try:
+        fw = json.load(open('/tmp/gate_floodwait.json'))
+        if time.time() < float(fw.get('until') or 0):
+            rec('/start reply', True, 'floodwait active: %ds left' % int(float(fw['until']) - time.time()))
+            return
+    except Exception:
+        pass
+    src = '/home/sandbox/tgcheck/alt.session'
+    if not os.path.exists(src):
+        rec('/start reply', False, 'no gate account session (%s)' % src)
+        return
+    shutil.copy(src, sess)
     c = TelegramClient(sess, API_ID, H)
     await c.connect()
     sent = []
@@ -296,7 +311,16 @@ def main():
         # البوابة نفسها بتبعت /start كل نشر، فتليجرام بيفرض FloodWait. ده مش
         # عيب في النسخة: بنسجّله وبنكمّل بدل ما نعمل rollback.
         if 'wait of' in msg.lower() or 'flood' in msg.lower():
-            rec('/start reply', True, 'floodwait skip: %s' % msg[:60])
+            # بنقرا مدة الانتظار ونسجلها، فالبوابة مش هتلمس الحساب تاني في النشر
+            # اللي بعده لحد ما تخلص.
+            secs = 0
+            mm = re.search(r'wait of (\d+) seconds', msg)
+            if mm: secs = int(mm.group(1))
+            try:
+                json.dump({'until': time.time() + secs}, open('/tmp/gate_floodwait.json', 'w'))
+            except Exception:
+                pass
+            rec('/start reply', True, 'floodwait %ds recorded: %s' % (secs, msg[:60]))
         else:
             rec('/start reply', False, 'telethon: %s' % msg[:80])
     # لو البوت ماردش على فحوص تليجرام لكن الويبهوك سليم (pending=0) والـAPI
