@@ -4208,6 +4208,24 @@ async function handleApi(env, request, path, ctx2) {
       return json(out);
     }
 
+    // Latest catalog rows with their real timestamps: the panel's "latest" list
+    // is ordered by id, which does not match when a book was actually added.
+    if (path === '/api/admin/recent') {
+      const n = Math.min(parseInt(url.searchParams.get('n') || '20', 10) || 20, 100);
+      const ids = String(url.searchParams.get('ids') || '').split(',').map(x => parseInt(x, 10)).filter(Boolean);
+      try {
+        let rows;
+        if (ids.length) {
+          const qs = ids.map(() => '?').join(',');
+          rows = await env.DB.prepare(`SELECT id, title, channel, message_id, created_at, ext, size_bytes FROM files WHERE id IN (${qs})`).bind(...ids).all();
+        } else {
+          rows = await env.DB.prepare('SELECT id, title, channel, message_id, created_at, ext, size_bytes FROM files ORDER BY created_at DESC LIMIT ?').bind(n).all();
+        }
+        const out = (rows.results || []).map(r => ({ ...r, at_iso: r.created_at ? new Date(r.created_at * 1000).toISOString() : '' }));
+        return json({ count: out.length, items: out });
+      } catch (e) { return dbDown(); }
+    }
+
     if (path === '/api/admin/users') {
       if (snapOn && !snapMaybeProbe()) return json({ users: [], db_down: true, notice: ADMIN_DB_NOTICE });
       try {
