@@ -615,19 +615,19 @@ async function fuzzyFill(q, pool, ext, includeAudio, want) {
   return out;
 }
 async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) {
-  // Paging cursor: offset = startPos * 1000 + offsetInWindow. Window 0 (startPos 0)
-  // keeps the old plain offsets. Each window scans a bounded slice of the match
-  // list (chunk budget), so every match is reachable page after page while one
-  // request never exceeds the free-plan subrequest limit.
-  const startPos = Math.floor(rawOffset / 1000);
-  const offset = rawOffset % 1000;
+  // إزاحة واحدة بسيطة: rawOffset هو موضع البداية في قائمة المطابقات، والصفحة
+  // بتاخد limit صف من عنده. مفيش نوافذ ولا cursor بالـid — الاتنين كانوا بيعملوا
+  // فجوات وتراكب مع الواجهة المنشورة.
+  const startPos = 0;
+  const offset = 0;
+  const scanFrom = Math.max(0, rawOffset | 0);
   const nq = norm(q);
   const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20)).filter(x => x.length > 1).filter(x => !(x.startsWith('ال') && x.length === 3));
   if (!words.length && !nq) {
     const latest = await snapGet('/latest.json');
     const rows = (latest.items || []).map(snapRowFile)
       .filter(f => !junkRow(f) && extFilterOk(f.ext, ext, includeAudio));
-    return { items: rows.slice(offset, offset + limit), hasMore: offset + limit < rows.length, counts: null };
+    return { items: rows.slice(scanFrom, scanFrom + limit), hasMore: scanFrom + limit < rows.length, counts: null };
   }
   if (!words.length) return { items: [], hasMore: false };
   // Arabic titles glue the conjunction to the word («وأدلته»), so a query word
@@ -710,7 +710,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   const touched = new Set();  // chunk indexes this query is allowed to read
   // keyset: العميل بيبعت آخر id شافه، وبنبدأ المشي من عنده بالظبط — مفيش
   // إزاحة، فمفيش صفحة ناقصة ولا عنصر بيتكرر ولا بيتوه.
-  let cursorPos = startPos;
+  let cursorPos = scanFrom;
   if (afterId) {
     let lo = 0, hi = total - 1, ans = total;   // ans = أول فهرس id >= afterId
     while (lo <= hi) {
@@ -727,7 +727,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   let i = cursorPos;
   let stopPos = cursorPos;
   let spent = false;
-  while (i < total && pool.length < POOL_MAX && i < SCAN_MAX + startPos) {
+  while (i < total && pool.length < POOL_MAX && i < scanFrom + SCAN_MAX) {
     // Look ahead over the next batch and pull every chunk it needs in parallel:
     // a cold query touches ~20 chunk files and sequential fetches dominated the
     // latency. The budget counts chunk indexes touched, not network fetches, so
@@ -774,12 +774,11 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   }
   // More pages: first the rest of this window, then the next window of the
   // match list, until every candidate has been scanned.
-  const more = stopPos < total && stopPos < SCAN_MAX + startPos + 1 && !fuzzy;
+  const more = stopPos < total && stopPos < scanFrom + SCAN_MAX + 1 && !fuzzy;
   let next = null;
-  const pageRows = sortedAll.slice(offset, offset + limit);
-  // إزاحة متسقة: next = الـoffset اللي بعد آخر عنصر رجع فعلًا. الواجهة المنشورة
-  // بتتعامل مع next كـoffset، فأي cursor بالـid بيكسرها ويقفز لمكان عشوائي.
-  if (pageRows.length && (offset + limit < sortedAll.length || more)) next = rawOffset + pageRows.length;
+  const pageRows = sortedAll.slice(0, limit);
+  // إزاحة متسقة: next = موضع آخر عنصر رجع + ١.
+  if (pageRows.length && (pageRows.length >= limit || more)) next = scanFrom + pageRows.length;
   const hasMore = next !== null;
   // العدّاد = كل المطابقات في الفهرس، مش حجم الشريحة اللي اتفحصت في الصفحة دي.
   const allCount = Math.max(sortedAll.length, Array.isArray(cand) ? cand.length : 0);
@@ -3866,7 +3865,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v77|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v78|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
