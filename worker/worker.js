@@ -4726,6 +4726,32 @@ async function coverGet(env, id) {
 }
 
 // يحفظ صورة الأدمن غلافًا لكتاب: ينزّلها من تليجرام ويحطها في مخزن الأغلفة.
+
+// Covers kept as Telegram photo ids: a tiny table of ids, no bytes anywhere.
+let coverTgReady = false;
+async function ensureCoverTg(env) {
+  if (coverTgReady) return true;
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS covers_tg(id INTEGER PRIMARY KEY, file_id TEXT NOT NULL, at INTEGER)').run();
+    coverTgReady = true;
+    return true;
+  } catch (e) { return false; }
+}
+async function coverTgGet(env, id) {
+  try {
+    await ensureCoverTg(env);
+    const r = await env.DB.prepare('SELECT file_id FROM covers_tg WHERE id = ?').bind(Number(id)).first();
+    return (r && r.file_id) || '';
+  } catch (e) { return ''; }
+}
+async function coverTgPut(env, id, fileId) {
+  try {
+    await ensureCoverTg(env);
+    await env.DB.prepare('INSERT INTO covers_tg(id, file_id, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET file_id = excluded.file_id, at = excluded.at')
+      .bind(Number(id), String(fileId), Math.floor(Date.now() / 1000)).run();
+    return true;
+  } catch (e) { return false; }
+}
 async function coverStoreFromPhoto(env, fileId, id) {
   // The photo is already on Telegram: keep only its file_id. No bytes are
   // copied anywhere, so this works even when the cover store is full.
@@ -4733,8 +4759,7 @@ async function coverStoreFromPhoto(env, fileId, id) {
     if (!fileId || !id) return false;
     const g = await tg(env, 'getFile', { file_id: fileId });
     if (!g || !g.ok || !g.result || !g.result.file_path) return false;
-    const r = await env.DB.prepare('UPDATE files SET cover_file_id = ? WHERE id = ?').bind(String(fileId), Number(id)).run();
-    return !!(r && r.success !== false);
+    return await coverTgPut(env, id, fileId);
   } catch (e) { return false; }
 }
 
@@ -5433,8 +5458,7 @@ async function coverServe(env, ctx, bid) {
       try {
         const ck = new Request('https://tgcover.internal/' + bid);
         try { const hit = await caches.default.match(ck); if (hit) return hit; } catch (e) {}
-        const fr = await env.DB.prepare("SELECT cover_file_id FROM files WHERE id = ? AND cover_file_id != ''").bind(bid).first();
-        const fid = fr && fr.cover_file_id;
+        const fid = await coverTgGet(env, bid);
         if (fid) {
           const gf = await tg(env, 'getFile', { file_id: fid });
           const fp = gf && gf.result && gf.result.file_path;
@@ -5715,10 +5739,7 @@ async function handleFetch(request, env, ctx) {
         } catch (e) { fid = ''; }
       }
       if (!fid) return json({ ok: false, error: 'no_file_id' }, 500);
-      try {
-        await env.DB.prepare('UPDATE files SET cover_file_id = ? WHERE id = ?').bind(fid, cid).run();
-      } catch (e) { return json({ ok: false, error: 'db' }, 500);
-      }
+      if (!(await coverTgPut(env, cid, fid))) return json({ ok: false, error: 'db' }, 500);
       return json({ ok: true, id: cid, file_id: fid });
     }
 
