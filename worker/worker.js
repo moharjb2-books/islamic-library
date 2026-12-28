@@ -3650,6 +3650,10 @@ function dedupeKeyOf(row) {
     .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
     .replace(/\s+/g, ' ').trim();
   if (clean.length < 6) return '';
+  // نفس الملف بيظهر بعناوين مختلفة (اسم الملف مرة، ووصف المصدر مرة). الحجم
+  // بالبايت + أول ٢٤ حرف من العنوان بيمسك الحالة دي من غير ما يدمج كتب مختلفة.
+  const sz = Number(row.size_bytes || 0);
+  if (sz > 0) return 'sz:' + sz + '|' + clean.slice(0, 24);
   return clean + '|' + String(row.ext || '').toLowerCase();
 }
 function dedupeRows(rows) {
@@ -3743,7 +3747,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v43|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v44|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
