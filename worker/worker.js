@@ -4309,6 +4309,11 @@ async function handleApi(env, request, path, ctx2) {
           await env.DB.prepare('CREATE TABLE IF NOT EXISTS title_fixes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, at INTEGER)').run();
           await env.DB.prepare('INSERT INTO title_fixes(id, title, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, at = excluded.at')
             .bind(id, t, Math.floor(Date.now() / 1000)).run();
+          // فهرس FTS بيتحدث بالـINSERT بس، فالتعديل لازم يحدّث صف الفهرس كمان
+          try {
+            await env.DB.prepare('DELETE FROM files_fts WHERE rowid = ?').bind(id).run();
+            await env.DB.prepare('INSERT INTO files_fts(rowid, title_norm, author_norm) SELECT id, title_norm, author_norm FROM files WHERE id = ?').bind(id).run();
+          } catch (e) {}
           titleFixCache = { at: 0, map: new Map() };
           if (r && r.meta && r.meta.changes > 0) n++;
         } catch (e) {}
