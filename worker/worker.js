@@ -614,7 +614,7 @@ async function fuzzyFill(q, pool, ext, includeAudio, want) {
   }
   return out;
 }
-async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
+async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) {
   // Paging cursor: offset = startPos * 1000 + offsetInWindow. Window 0 (startPos 0)
   // keeps the old plain offsets. Each window scans a bounded slice of the match
   // list (chunk budget), so every match is reachable page after page while one
@@ -793,7 +793,11 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
   // صفوف المطابقة الخام (اللي بيعدّ المكرر والمهمل فيطلع أكبر من اللي بيشوفه المستخدم).
   // ولما كل المطابقات اتفحصت، بنشيل نفس تكرار العناوين اللي العرض بيشيله
   // فالعدّاد يساوي عدد الكروت بالظبط.
-  const allCount = more ? sortedAll.length : dedupeRows(sortedAll).length;
+  // نفس تنقية العرض (junk + تكرار العناوين) بتتطبق على العدّاد كمان، وإلا
+  // بيطلع أكبر من عدد الكروت اللي المستخدم بيشوفها.
+  let counted = dedupeRows(sortedAll);
+  if (!more) { try { counted = polishLocal(counted, env && env.MAIN_CHANNEL, false); } catch (e) {} }
+  const allCount = more ? sortedAll.length : counted.length;
   return { items: sortedAll.slice(offset, offset + limit), hasMore, next,
            counts: { all: allCount, capped: more, total: allCount }, fuzzy };
 }
@@ -1796,7 +1800,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
   // them into the base.
   let base = null;
   if (Date.now() - snapBaseDown > 5000) {
-    try { base = await snapSearch(q, ext, offset, limit, includeAudio, afterId || 0); }
+    try { base = await snapSearch(q, ext, offset, limit, includeAudio, afterId || 0, env); }
     catch (e) { snapBaseDown = Date.now(); }  // snapshot unreachable: serve from D1
   }
   if (!base) {
@@ -3826,7 +3830,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v65|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v66|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
