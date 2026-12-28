@@ -127,7 +127,9 @@ def catalog_checks():
         s2 = str(x or '').replace('_', ' ').replace('.pdf', ' ')
         return _re.sub(r'\s+', ' ', s2).strip()[:40]
     ok7 = False
-    note7 = 'newest=%s latest_top=%s' % (newest[0].get('id') if newest else '-', top_ids[:5])
+    note7 = 'newest=%s(%s) latest_top=%s' % (newest[0].get('id') if newest else '-',
+        str(newest[0].get('title') or '')[:28] if newest else '-',
+        [(x.get('id'), str(x.get('title') or '')[:22]) for x in latest[:3]])
     if newest and latest:
         nid = int(newest[0].get('id') or 0)
         nt = tkey(newest[0].get('title'))
