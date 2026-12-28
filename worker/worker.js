@@ -1790,7 +1790,9 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
   // deduped by title. Paging beyond page 0 stays snapshot-only.
   // البحث النصي لازم يشوف D1 كمان ولو السنابشوت شغال: كتاب جديد أو عنوان
   // اتصلح بعد بناء السنابشوت مكانش بيظهر خالص في البحث.
-  if (q && offset === 0) {
+  // دمج D1 الحيّ بيحصل على الصفحة الأولى بس. لو معانا cursor، الصفحة دي مش
+  // الأولى: الدمج كان بيرجّع نفس الصفوف الحيّة فوق كل صفحة فالصفحات بتتكرر.
+  if (q && offset === 0 && !afterId) {
     try {
       const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 2500);
       const liveItems = live.items || [];
@@ -3776,7 +3778,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v52|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v53|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
