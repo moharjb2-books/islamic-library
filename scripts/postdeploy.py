@@ -142,6 +142,19 @@ def catalog_checks():
         ok7 = nid in top_ids[:3]
         if not ok7:
             ok7 = (nid in top_ids) or any(tkey(x.get('title')) == nt for x in latest[:10])
+        if not ok7:
+            # اختبار مستقر: أول القائمة لازم يكون كتاب حديث (آخر ٤٨ ساعة) —
+            # مش صف سنابشوت قديم. بنقرأ وقته من الكتالوج نفسه.
+            tid = int(top_ids[0]) if top_ids else 0
+            if tid:
+                stx, ctx, bx = http(B + '/api/admin/recent?ids=%d&init=' % tid + urllib.parse.quote(init), timeout=25)
+                try:
+                    rowx = (json.loads(bx or b'{}').get('items') or [{}])[0]
+                    tsx = int(rowx.get('created_at') or 0)
+                    ok7 = tsx > 0 and (time.time() - tsx) < 48 * 3600
+                    note7 += ' | top_created_at=%s' % (rowx.get('at_iso') or tsx)
+                except Exception:
+                    ok7 = False
             note7 += ' | matched by title/id in top10'
     rec('latest by time', ok7, note7)
     # ٨) غلاف حقيقي (jpeg) لأحدث كتاب، ونص الكارت داخل الكادر لو الغلاف مولّد
