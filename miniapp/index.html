@@ -611,6 +611,9 @@ window.openInBot = function(kind, id, fileId) {
   const param = kind === 'audio' ? ('adl_' + (fileId ? (id + '_' + fileId) : id)) : ('dl_' + id);
   const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=' + param;
   if (tg && tg.openTelegramLink) { try { tg.openTelegramLink(url); return true; } catch (e) {} }
+  // من برّه تليجرام: نفتح المحادثة في تاب جديد — أحسن من زرار ميت
+  try { if (window.open(url, '_blank')) return true; } catch (e) {}
+  try { window.location.href = url; return true; } catch (e) {}
   return false;
 };
 
@@ -642,6 +645,12 @@ window.download = async function(id, direct) {
     toast('بنبعت الملف للمحادثة…');
     const r = await api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 });
     if (r && !r.error) { toast('الملف اتبعت في محادثة البوت 📤'); saveHistory(id, f, 'book'); return; }
+    // من برّه تليجرام مفيش initData: التحميل المباشر من مسار السنابشوت العام
+    if (isNoInit()) {
+      const d = await api('/api/dlpub?id=' + id, { timeout: 30000 }).catch(() => null);
+      if (d && d.url) { window.location.href = API + d.url; saveHistory(id, f, 'book'); toast('بننزّل الملف…'); return; }
+      if (d && d.telegram && window.openInBot('book', id)) { saveHistory(id, f, 'book'); toast('الملف أكبر من التحميل المباشر — بنفتح البوت'); return; }
+    }
     // لو السيرفر فشل: نفتح البوت كبديل (هو اللي بيبعت هناك)
     if (window.openInBot('book', id)) { toast('بنفتح البوت — الملف هيوصلك في المحادثة'); saveHistory(id, f, 'book'); return; }
     toast((r && r.message) || 'تعذّر الإرسال، جرّب تاني.');

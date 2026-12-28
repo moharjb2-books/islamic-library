@@ -4234,6 +4234,44 @@ async function handleApi(env, request, path, ctx2) {
     return json({ url: '/f/' + key + '?u=' + user.id + '&e=' + exp + '&s=' + sig, name, size });
   }
 
+  // تحميل عام (من غير initData): المتصفح العادي بياخد لينك مباشر للملف.
+  // الكتالوج عام أصلًا، بس محمي بحد لكل IP عشان محدش يمشي على ٦٠٠ ألف id.
+  if (path === '/api/dlpub' && (request.method === 'GET' || request.method === 'POST')) {
+    const ip = request.headers.get('cf-connecting-ip') || '';
+    if (await bumpCounter('dlpub', ip, 20)) {
+      return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
+    }
+    const q = new URL(request.url).searchParams;
+    let body = {};
+    if (request.method === 'POST') body = await request.json().catch(() => ({}));
+    const fid = parseInt(body.file_id || q.get('id') || '0', 10);
+    const kind = String(body.kind || q.get('kind') || 'book');
+    const bid = parseInt(body.book_id || q.get('book_id') || '0', 10);
+    if (!fid) return json({ error: 'bad id' }, 400);
+    let row = null, key = '';
+    if (kind === 'audio') {
+      if (!bid) return json({ error: 'bad book_id' }, 400);
+      try { row = await audioFileInBook(env, bid, fid); } catch (e) { row = null; }
+      key = 'a' + bid + '_' + fid;
+    } else {
+      // صفر D1: الكتاب بيتقرأ من السنابشوت الثابت (file_id + القناة + رقم الرسالة).
+      row = fid >= NEW_BASE ? recentById(fid) : null;
+      if (!row) { try { row = await snapGetFileById(fid); } catch (e) { row = null; } }
+      if (!row || !row.file_id) { try { row = row || await getFileById(env, fid); } catch (e) {} }
+      key = 'b' + fid;
+    }
+    if (!row) return json({ error: 'not_found', message: 'الكتاب مش موجود دلوقتي.' }, 404);
+    const size = Number(row.size_bytes || 0);
+    const tgLink = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=' + (kind === 'audio' ? ('adl_' + bid + '_' + fid) : ('dl_' + fid));
+    if (size > 20 * 1024 * 1024) return json({ error: 'too_big', size, telegram: tgLink, message: 'الملف أكبر من ٢٠ ميجا — التحميل المباشر مش متاح، افتحه من تليجرام.' });
+    const exp = Math.floor(Date.now() / 1000) + 900;
+    const sig = await hmacSign(env, key + ':0:' + exp);
+    const ext = String(row.ext || (kind === 'audio' ? 'mp3' : 'pdf')).toLowerCase();
+    let name = String(row.file_name || row.title || ('file-' + key)).replace(/[\\/\r\n"|<>:*?]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!/\.[A-Za-z0-9]{1,5}$/.test(name)) name += '.' + ext;
+    return json({ url: '/f/' + key + '?u=0&e=' + exp + '&s=' + sig, name, size });
+  }
+
   // مشاركة من جوه الميني آب: رسالة جاهزة بتفتح شيت المشاركة فوق التطبيق.
   if (path === '/api/share-prep' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
