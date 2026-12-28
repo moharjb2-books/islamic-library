@@ -1078,7 +1078,8 @@ function resultsHtml() {
 function countText() {
   const c = state.counts || {};
   const n = (c.all || 0).toLocaleString('ar-EG', { useGrouping: false });
-  if (c.capped) return `وجدنا نحو ${(c.total || c.all || 0).toLocaleString('ar-EG', { useGrouping: false })} نتيجة، اضغط عرض المزيد لباقيها`;
+  // مفيش رقم إلا لما يبقى مضمون: الرقم من نافذة جزئية بيتغير مع كل صفحة
+  if (c.capped || c.all == null) return 'نتائج كتير — اضغط «عرض المزيد» لباقيها';
   return `وجدنا ${n} نتيجة مطابقة لبحثك`;
 }
 

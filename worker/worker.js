@@ -835,22 +835,12 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // الإخفاء). العدّاد القديم كان بيعدّ المرشّحين قبل الفلترة فيخالف الكروت.
   // لو النافذة اتقصّت (POOL_MAX/SCAN_MAX) بنقول capped فالواجهة تخفي الرقم
   // بدل ما تعرض رقم غلط.
-  const clipped = more || sortedAll.length >= POOL_MAX || stopPos < total;
-  let allCount = sortedAll.length;
-  let cachedCount = null;
-  try {
-    const ck2 = new Request('https://cntcache.internal/' + encodeURIComponent(countKey));
-    if (firstPage) {
-      // أول صفحة: الرقم ده هو المرجع لباقي الصفحات (٦٠ ثانية)
-      try { await caches.default.put(ck2, new Response(String(allCount), { headers: { 'cache-control': 'max-age=600' } })); } catch (e) {}
-    } else {
-      const hit = await caches.default.match(ck2).catch(() => null);
-      if (hit) { cachedCount = Number(await hit.text()); if (Number.isFinite(cachedCount)) allCount = cachedCount; }
-    }
-  } catch (e) {}
-  const finalCapped = cachedCount === null ? clipped : (clipped && cachedCount === null);
+  // الرقم بيتعرض بس لما يبقى مضمون: اتفحصت كل المطابقات. غير كده بنرجّع
+  // capped بدون رقم، لأن أي رقم من نافذة جزئية بيتغير مع كل صفحة.
+  const clipped = more || stopPos < total || sortedAll.length >= POOL_MAX;
+  let allCount = clipped ? null : sortedAll.length;
   return { items: pageRows, hasMore, next,
-           counts: { all: allCount, capped: cachedCount === null ? clipped : false, total: allCount }, fuzzy };
+           counts: { all: allCount, capped: clipped, total: allCount }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
