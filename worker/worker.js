@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228t';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228u';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -3427,6 +3427,31 @@ async function handleFileStream(env, request) {
   return new Response(up.body, { status: 200, headers });
 }
 
+// الديدوبلكيشن المحافظ: نفس اسم الملف بعد التطبيع + نفس الحجم (> 0) واسمه ٤ حروف+
+// = كتاب واحد. بيظهر مرة واحدة في القوائم. مفيش حذف لأي صف — الفلترة على العرض بس.
+const DEDUPE_REMOVED = 117428;   // مقاس من الـsnapshot: 66,045 مجموعة
+function dedupeKeyOf(row) {
+  if (!row) return '';
+  const nm = String(row.file_name || '').trim().toLowerCase();
+  const sz = Number(row.size_bytes || 0);
+  if (sz <= 0) return '';
+  const clean = nm.replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ').trim();
+  if (clean.length < 4) return '';
+  return clean + '|' + sz;
+}
+function dedupeRows(rows) {
+  const seen = new Set();
+  const out = [];
+  for (const r of rows || []) {
+    const k = dedupeKeyOf(r);
+    if (k) { if (seen.has(k)) continue; seen.add(k); }
+    out.push(r);
+  }
+  return out;
+}
+
 async function handleApi(env, request, path, ctx2) {
   const url = new URL(request.url);
   const settings = await getSettings(env);
@@ -3436,7 +3461,7 @@ async function handleApi(env, request, path, ctx2) {
     // Count what the user can actually reach: the full snapshot catalog.
     try {
       const meta = await snapMeta();
-      if (meta && meta.files) return json({ files: meta.files, channels: meta.channels || 0, snapshot: true });
+      if (meta && meta.files) return json({ files: Math.max(0, meta.files - DEDUPE_REMOVED), channels: meta.channels || 0, snapshot: true, deduped: true });
     } catch (e) {}
     try {
       const files = { c: await d1FilesCount(env) };
@@ -3510,6 +3535,7 @@ async function handleApi(env, request, path, ctx2) {
       const pin = await pinnedFile(env);
       if (pin) local = [pin].concat(local.filter(f => f && f.id !== pin.id)).slice(0, Math.max(perPage, local.length + 1));
     }
+    local = dedupeRows(local);
     const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
