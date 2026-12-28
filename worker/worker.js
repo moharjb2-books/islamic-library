@@ -3881,7 +3881,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v82|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v83|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3962,7 +3962,11 @@ async function handleApi(env, request, path, ctx2) {
     // next = off + عدد العناصر اللي رجعت فعلًا للعميل. حسابه من موضع في الفهرس
     // كان بيتخطى صفوف ظهرت في صفحة اتقلّمت بعدين (dedupe)، فبتضيع نتايج.
     let nextOut = null;
-    if (local.length && (hasMore || sr.next != null)) nextOut = off + local.length;
+    if (local.length && (hasMore || sr.next != null)) {
+      // sr.next هو موضع آخر صف اتسلّم في قائمة المطابقات (من snapSearch)،
+      // وهو الأدق. لو مش موجود نرجع لإزاحة بعدد اللي رجع فعلًا.
+      nextOut = (sr.next != null) ? sr.next : (off + local.length);
+    }
     const payload = { items: local.map(publicFile), hasMore, next: nextOut, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
