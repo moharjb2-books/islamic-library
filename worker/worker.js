@@ -3750,7 +3750,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v47|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v48|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3819,7 +3819,11 @@ async function handleApi(env, request, path, ctx2) {
     local = [...byId.values()];
     if (q && off === 0) local = dedupeRows(local);
     local = await applyTitleFixes(env, local);
-    const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
+    // الصفحة اللي رجعت أقل من المطلوب لازم الـnext بتاعها يبدأ بعد آخر عنصر
+    // ظهر فعلاً، مش بعد حد الصفحة — وإلا بتضيع نتائج بين الصفحتين.
+    let nextOut = sr.next == null ? null : sr.next;
+    if (nextOut != null && local.length && local.length < perPage) nextOut = off + local.length;
+    const payload = { items: local.map(publicFile), hasMore, next: nextOut, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
       try { defer(ctx2, caches.default.put(ckey, new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=' + (sr.fuzzy ? 300 : 1800) } }))); } catch (e) {}
