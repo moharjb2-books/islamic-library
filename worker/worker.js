@@ -4265,6 +4265,12 @@ async function handleApi(env, request, path, ctx2) {
     if (!row) return json({ error: 'not_found', message: 'الكتاب مش موجود دلوقتي.' }, 404);
     const size = Number(row.size_bytes || 0);
     const tgLink = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=' + (kind === 'audio' ? ('adl_' + bid + '_' + fid) : ('dl_' + fid));
+    // الكتاب متخزّن كبوست في قناته (مفيش file_id في السنابشوت): التحميل المباشر
+    // مش ممكن، والبوت هو اللي بيبعت الملف — نرجّع لينكات البوت والقناة.
+    if (!row.file_id) {
+      const post = row.channel && row.msg ? ('https://t.me/' + row.channel + '/' + row.msg) : '';
+      return json({ error: 'no_file', telegram: tgLink, post, message: 'الملف في قناته الأصلية — البوت بيبعته في المحادثة.' });
+    }
     if (size > 20 * 1024 * 1024) return json({ error: 'too_big', size, telegram: tgLink, message: 'الملف أكبر من ٢٠ ميجا — التحميل المباشر مش متاح، افتحه من تليجرام.' });
     const exp = Math.floor(Date.now() / 1000) + 900;
     const sig = await hmacSign(env, key + ':0:' + exp);

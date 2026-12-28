@@ -649,7 +649,10 @@ window.download = async function(id, direct) {
     if (isNoInit()) {
       const d = await api('/api/dlpub?id=' + id, { timeout: 30000 }).catch(() => null);
       if (d && d.url) { window.location.href = API + d.url; saveHistory(id, f, 'book'); toast('بننزّل الملف…'); return; }
-      if (d && d.telegram && window.openInBot('book', id)) { saveHistory(id, f, 'book'); toast('الملف أكبر من التحميل المباشر — بنفتح البوت'); return; }
+      if (d && d.telegram) {
+        // مفيش file_id في السنابشوت أو الملف أكبر من ٢٠ ميجا: البوت هو اللي بيبعته
+        if (window.openInBot('book', id)) { saveHistory(id, f, 'book'); toast('بنفتح البوت — الملف هيوصلك في المحادثة'); return; }
+      }
     }
     // لو السيرفر فشل: نفتح البوت كبديل (هو اللي بيبعت هناك)
     if (window.openInBot('book', id)) { toast('بنفتح البوت — الملف هيوصلك في المحادثة'); saveHistory(id, f, 'book'); return; }
