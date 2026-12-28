@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#AE1220">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>المكتبة الإسلامية الشاملة</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script async src="https://telegram.org/js/telegram-web-app.js" onerror="(function(){var s=document.createElement('script');s.src='telegram-web-app.js';s.onerror=function(){};document.head.appendChild(s);})()"></script>
 <style>
 @font-face { font-family: 'Thmanyah Serif'; src: url('fonts/ThmanyahSerifDisplay-Bold.otf') format('opentype'); font-weight: 700; }
 @font-face { font-family: 'Thmanyah Serif'; src: url('fonts/ThmanyahSerifDisplay-Regular.otf') format('opentype'); font-weight: 400; }
@@ -357,7 +357,8 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 
 <script>
 const API = 'https://islamic-library-bot.moharjb2.workers.dev'; // replaced at deploy or left for same-origin
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+// سكربت تليجرام بيتحمّل async: لازم tg يتقرأ وقت الاستخدام مش وقت التحميل.
+Object.defineProperty(window, 'tg', { configurable: true, get: function () { return (window.Telegram && window.Telegram.WebApp) || null; } });
 if (tg) {
   try { tg.ready(); } catch (e) {}
   // مش بنعمل expand تلقائي: عشان الميني آب يفتح كورقة فوق الشات
@@ -367,7 +368,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v20261228q';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228r';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -376,9 +377,14 @@ if (tg && tg.onEvent) {
     });
   } catch (e) {}
 }
-const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
+// لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
+// مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
+function getInitData() {
+  const t = window.Telegram && window.Telegram.WebApp;
+  return (t && t.initData) ? t.initData : (new URLSearchParams(location.search).get('init') || '');
+}
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
-const NO_INIT = !initData;
+function isNoInit() { return !getInitData(); }
 
 const state = {
   tab: 'search', q: '', ext: 'all', items: [], hasMore: false, counts: null,
@@ -413,9 +419,9 @@ async function api(path, opts = {}) {
   const sep = path.includes('?') ? '&' : '?';
   if (opts.method === 'POST') {
     opts.headers = { 'content-type': 'application/json' };
-    opts.body = JSON.stringify({ ...(opts.data || {}), init: initData });
+    opts.body = JSON.stringify({ ...(opts.data || {}), init: getInitData() });
   } else {
-    path += sep + 'init=' + encodeURIComponent(initData);
+    path += sep + 'init=' + encodeURIComponent(getInitData());
   }
   // شبكة معلّقة ما تسيبش التطبيق في سبينر أبدي: ١٥ ثانية وبعدها رسالة واضحة
   const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -886,7 +892,7 @@ window.toggleTheme = function() {
   render();
 };
 applyTheme(localStorage.getItem('theme'));
-if (NO_INIT) {
+if (isNoInit()) {
   // من غير بيانات تليجرام مفيش أي طلب هينجح: نقولها صريحة بدل توست «تعذّر» على كل زرار
   setTimeout(function() {
     const b = document.createElement('div');
@@ -1601,7 +1607,14 @@ window.bcLoadList = async function() {
 window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search'; render(); };
 
 /* ================= boot ================= */
-(async function boot() {
+function whenSdkReady(cb) {
+  if (window.Telegram && window.Telegram.WebApp) return cb();
+  let done = false;
+  const go = function () { if (done) return; done = true; cb(); };
+  window.addEventListener('load', go);
+  setTimeout(go, 1500);
+}
+whenSdkReady(function () { (async function boot() {
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
   await new Promise(res => loadView(v => { restored = v; res(); }));
@@ -1646,7 +1659,7 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
   }
   loadLatest();
   api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
-})();
+})(); });
 </script>
 </body>
 </html>
