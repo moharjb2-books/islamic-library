@@ -3783,7 +3783,13 @@ async function handleApi(env, request, path, ctx2) {
     }
     // Counts come from the snapshot match set when it served the page (D1 only
     // holds a subset, so its counts would understate the library).
-    const counts = q ? (sr.counts || await countExt(env, usedQ)) : null;
+    let counts = q ? (sr.counts || await countExt(env, usedQ)) : null;
+    // العدّاد مينفعش يبقى أقل من الكروت المعروضة: ده تناقض بيشوفه المستخدم.
+    if (counts && typeof counts === 'object') {
+      const shown = local.length;
+      const best = Math.max(Number(counts.all) || 0, Number(counts.total) || 0, shown);
+      counts = { ...counts, all: best };
+    }
     let suggestions = null;
     if (q && !local.length) { try { suggestions = await suggestTitles(env, q, 3); } catch (e) {} }
     const cap = local.length ? 2 : 3;
