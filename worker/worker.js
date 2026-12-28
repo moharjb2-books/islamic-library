@@ -3796,6 +3796,9 @@ async function handleFileStream(env, request) {
   }
   if (!row) return new Response('not found', { status: 404 });
   let fkey = row.file_id;
+  if (!fkey && key[0] === 'b') {
+    try { fkey = await mirroredFileId(parseInt(key.slice(1), 10)); } catch (e) {}
+  }
   if (!fkey) {
     const hit = FID_CACHE.get(key);
     if (hit && Date.now() - hit.at < 12 * 3600 * 1000) fkey = hit.fid;
@@ -4282,6 +4285,10 @@ async function handleApi(env, request, path, ctx2) {
     const tgLink = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=' + (kind === 'audio' ? ('adl_' + bid + '_' + fid) : ('dl_' + fid));
     // الكتاب متخزّن كبوست في قناته (مفيش file_id في السنابشوت): التحميل المباشر
     // مش ممكن، والبوت هو اللي بيبعت الملف — نرجّع لينكات البوت والقناة.
+    if (!row.file_id) {
+      const mir = await mirroredFileId(fid);
+      if (mir) row = Object.assign({}, row, { file_id: mir });
+    }
     if (!row.file_id) {
       const post = postLink(row.channel, row.msg || row.message_id);
       return json({ error: 'no_file', telegram: tgLink, post, message: 'الملف في قناته الأصلية — البوت بيبعته في المحادثة.' });
@@ -5253,6 +5260,20 @@ async function ensureCoverTg(env) {
 // سجل أغلفة ثابت في السنابشوت (id → file_id على تليجرام): القراءة ممنوعة
 // تعتمد على D1، والغلاف بيتسجل بملف مش بقاعدة بيانات.
 let coverJsonCache = { at: 0, map: null };
+// خريطة ملفات ثابتة: id الكتاب → file_id في قناة التخزين (نقل عند الطلب).
+// مرة واحدة لكل كتاب، ومفيش D1 في القراءة.
+let filesJsonCache = { at: 0, map: {} };
+async function filesJsonMap() {
+  if (filesJsonCache.map && Date.now() - filesJsonCache.at < 300000) return filesJsonCache.map;
+  try {
+    const j = await snapGet('/files.json');
+    filesJsonCache = { at: Date.now(), map: (j && typeof j === 'object') ? j : {} };
+  } catch (e) { filesJsonCache = { at: Date.now(), map: {} }; }
+  return filesJsonCache.map;
+}
+async function mirroredFileId(id) {
+  try { const m = await filesJsonMap(); return String((m && m[String(id)]) || ''); } catch (e) { return ''; }
+}
 async function coverJsonMap() {
   if (coverJsonCache.map && Date.now() - coverJsonCache.at < 600000) return coverJsonCache.map;
   try {
