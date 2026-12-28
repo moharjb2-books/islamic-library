@@ -2262,6 +2262,23 @@ async function handleUpdate(env, update, ctx2) {
       return;
     }
 
+    // غلاف كتاب أضافه الأدمن: بعد ما يختار «بغلاف» يبعت الصورة هنا
+    if (msg.photo && msg.chat.type === 'private' &&
+        (isOwner(env, from.id) || (await isAdmin(env, settings, from.id)))) {
+      let pid = 0;
+      try {
+        const pend = JSON.parse(String(settings['cvp_' + from.id] || '') || '{}');
+        pid = Number(pend && pend.id) || 0;
+      } catch (e) { pid = 0; }
+      if (pid) {
+        const ph = msg.photo[msg.photo.length - 1];
+        const ok = await coverStoreFromPhoto(env, ph && ph.file_id, pid);
+        await setSetting(env, 'cvp_' + from.id, '');
+        await tg(env, 'sendMessage', { chat_id: chatId, text: ok ? '✅ حطيت الصورة غلاف للكتاب.' : '⚠️ مقدرتش أحفظ الصورة كغلاف دلوقتي.' });
+        return;
+      }
+    }
+
     // Document forwarded/sent to the bot in private: cache file_id
     const doc = msg.document || msg.audio || msg.video;
     if (doc && msg.chat.type === 'private') {
@@ -2341,8 +2358,10 @@ async function handleUpdate(env, update, ctx2) {
       if (bookStoreMsg) { row.channel = String(BOOKS_STORE_CHAT); row.message_id = bookStoreMsg; }
       let stored = true;
       let queued = false;
+      let newFileId = 0;
       try {
-        await upsertFile(env, row);
+        const ins0 = await upsertFile(env, row);
+        newFileId = Number(ins0 && ins0.meta && ins0.meta.last_row_id) || 0;
       } catch (e) {
         stored = false;
         console.error('owner file upsert failed:', (e && e.message) || e);
@@ -2359,6 +2378,19 @@ async function handleUpdate(env, update, ctx2) {
             ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
             : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
+      // كل إضافة من الأدمن: نسأله بغلاف ولا بدون (طلب المالك 28 ديسمبر)
+      if (stored && newFileId) {
+        try {
+          await tg(env, 'sendMessage', {
+            chat_id: chatId,
+            text: '🖼 تحب الكتاب ده يبقى له غلاف؟',
+            reply_markup: { inline_keyboard: [[
+              { text: '🖼 بغلاف', callback_data: 'cv_' + newFileId },
+              { text: 'بدون غلاف', callback_data: 'cvx_' + newFileId },
+            ]] },
+          });
+        } catch (e) {}
+      }
       return;
     }
 
@@ -2687,6 +2719,25 @@ async function handleUpdate(env, update, ctx2) {
     const data = cb.data || '';
     const chatId = cb.message ? cb.message.chat.id : cb.from.id;
     const settings2 = await getSettings(env);
+    // غلاف الكتاب الجديد: «بغلاف» يفعّل انتظار الصورة، «بدون غلاف» يقفلها
+    if (/^cvx?_\d+$/.test(data)) {
+      const wantCover = data.slice(0, 3) === 'cv_';
+      const fid = Number(data.split('_')[1]) || 0;
+      if (!isOwner(env, cb.from.id) && !(await isAdmin(env, settings2, cb.from.id))) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'للمشرف فقط', show_alert: true });
+        return;
+      }
+      if (wantCover) {
+        await setSetting(env, 'cvp_' + cb.from.id, JSON.stringify({ id: fid, at: Date.now() }));
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'ابعت صورة الغلاف' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🖼 ابعت صورة الغلاف دلوقتي (كصورة، مش كملف) وأنا أحطها للكتاب.' });
+      } else {
+        await setSetting(env, 'cvp_' + cb.from.id, '');
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ اتسجل الكتاب بدون غلاف.' });
+      }
+      return;
+    }
     if (data === 'add_audio' || data === 'add_pdf') {
       await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id });
       if (!isOwner(env, cb.from.id)) {
@@ -4537,6 +4588,31 @@ async function coverGet(env, id) {
       },
     });
   } catch (e) { return null; }
+}
+
+// يحفظ صورة الأدمن غلافًا لكتاب: ينزّلها من تليجرام ويحطها في مخزن الأغلفة.
+async function coverStoreFromPhoto(env, fileId, id) {
+  try {
+    if (!fileId || !id) return false;
+    const g = await tg(env, 'getFile', { file_id: fileId });
+    const fp = g && g.result && g.result.file_path;
+    if (!fp) return false;
+    const r = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + fp);
+    if (!r.ok) return false;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (!buf.byteLength || buf.byteLength > 4 * 1024 * 1024) return false;
+    let bin = '';
+    const CH = 0x8000;
+    for (let k = 0; k < buf.length; k += CH) bin += String.fromCharCode.apply(null, buf.subarray(k, k + CH));
+    const stub = await coverDo(env);
+    if (!stub) return false;
+    const res = await stub.fetch('https://fav/cover-put', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id, b64: btoa(bin), kind: 'photo' }),
+    });
+    return !!(res && res.ok);
+  } catch (e) { return false; }
 }
 
 // A real cover for a catalog file that has no artwork of its own: a book-shaped

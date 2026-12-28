@@ -15,7 +15,8 @@ GIT_SSH_COMMAND="ssh -i $HOME/.ssh/github-islamic-lib -o IdentitiesOnly=yes" git
 python3 - <<'PY' > /tmp/gate_baseline.json
 import json, time, urllib.request
 try:
-    r = urllib.request.urlopen('https://islamic-library-bot.moharjb2.workers.dev/cover/book/32711?gate=%d' % int(time.time()), timeout=25)
+    req = urllib.request.Request('https://islamic-library-bot.moharjb2.workers.dev/cover/book/32711?gate=%d' % int(time.time()), headers={'User-Agent': 'Mozilla/5.0 gate'})
+    r = urllib.request.urlopen(req, timeout=25)
     b = r.read()
     print(json.dumps({'status': r.status, 'ct': r.headers.get('content-type', ''), 'len': len(b)}))
 except Exception as e:
