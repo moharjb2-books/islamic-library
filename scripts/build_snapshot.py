@@ -120,8 +120,27 @@ def clean_code(t):
     t = t or ''
     n = _CODE_RE.sub('', t)
     return n.replace('_', ' ').strip() if n != t else t
+
+# تنضيف العنوان وقت البناء: نفس قواعد cleanDisplayTitle في الوركر. الكتالوج في
+# D1 لسه فيه عناوين خام (بادئات مصدر، شرطات سفلية، نجوم، امتدادات)، وتنضيفها
+# وقت البناء مجاني — مفيش كتابة في D1. التنضيف الفعلي في القاعدة مؤجل لبكرة.
+_SRC_PREFIX_RE = re.compile(r'^\s*(?:olmaa\d+|quraan\d+[_-]?|aqidah\d+[_-]?|book\d+[_-]?|kitab\d+[_-]?)\s*', re.I)
+_HEX_RE = re.compile(r'\b[0-9a-f]{10,}\b', re.I)
+def clean_display_title(t):
+    s = str(t or '')
+    if not s:
+        return ''
+    s = re.sub(r'\.[A-Za-z0-9]{1,5}\s*$', ' ', s)
+    s = re.sub(r'[\r\n\t]+', ' ', s)
+    s = re.sub(r'[*_]+', ' ', s)
+    s = _SRC_PREFIX_RE.sub(' ', s)
+    s = _HEX_RE.sub(' ', s)
+    s = s.replace('«', ' ').replace('»', ' ')
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s or re.sub(r'\s+', ' ', str(t)).strip()
+
 for g, r in enumerate(rows):
-    r = (r[0], clean_code(r[1]), clean_code(r[2])) + tuple(r[3:])
+    r = (r[0], clean_display_title(clean_code(r[1])), clean_display_title(clean_code(r[2]))) + tuple(r[3:])
     rid, title, fname, author, ext, size, ch, mid, link, fid, delivery, created = r
     compact.append([rid, title, fname or '', author or '', (ext or '').lower(), size or 0,
                     ch, mid or 0, link or '', fid or '', delivery or 'link', created or 0])
