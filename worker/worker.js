@@ -3552,12 +3552,11 @@ async function handleApi(env, request, path, ctx2) {
     // The number users see must be the real catalog, not a frozen snapshot:
     // read D1 live (cached 60s) and fall back to the snapshot only if D1 fails.
     try {
-      // Same arithmetic the admin panel uses: snapshot total plus the books
-      // bundled in the worker. Two numbers for one catalog is what made the
-      // panel and the public counter disagree.
-      const meta = await snapMeta();
-      const bundled = Array.isArray(RECENT_FILES) ? RECENT_FILES.length : 0;
-      const files = (Number(meta && meta.files) || 0) + bundled;
+      // The panel's own counter, called the same way the panel calls it, so the
+      // public number and the admin number can never disagree again.
+      let files = 0;
+      try { files = Number(await withTimeout(d1FilesCount(env), 3000)) || 0; } catch (e) { files = 0; }
+      if (!files) { d1FilesCache = { at: 0, c: null }; files = Number(await d1FilesCount(env)) || 0; }
       let channels = 0;
       try {
         const ch = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
