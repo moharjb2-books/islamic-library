@@ -1596,7 +1596,7 @@ window.bcLoadList = async function() {
   let rows = [];
   try { const r = await api('/api/admin/broadcasts'); rows = (r && r.broadcasts) || []; } catch (e) { rows = []; }
   if (!rows.length) { el.innerHTML = ''; return; }
-  el.innerHTML = rows.map(b => `<div class="hint" style="border-top:1px solid var(--line);padding-top:6px;margin-top:6px" dir="rtl">#${b.id} · ${esc(String(b.status || ''))} · ✅${b.sent || 0} ✖${b.failed || 0} — ${esc(String(b.text || '').slice(0, 60))}</div>`).join('');
+  el.innerHTML = rows.map(b => `<div class="hint" style="border-top:1px solid var(--line);padding-top:6px;margin-top:6px" dir="rtl">#${Number(b.id) || 0} · ${esc(String(b.status || ''))} · ✅${Number(b.sent) || 0} ✖${Number(b.failed) || 0} — ${esc(String(b.text || '').slice(0, 60))}</div>`).join('');
 };
 window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search'; render(); };
 
