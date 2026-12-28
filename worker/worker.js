@@ -3082,7 +3082,7 @@ async function handleUpdate(env, update, ctx2) {
       let r = { books: [], hasMore: false };
       try { r = await audioSearchBooks(env, '', off, 8); } catch (e) { snapNote(); }
       if (!r.books.length) {
-        await tg(env, 'sendMessage', { chat_id: chatId, text: off ? 'لا مزيد من الكتب.' : 'قسم الكتب الصوتية بيتجهّز دلوقتي. جرّب تاني بعد شوية.' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: off ? 'لا مزيد من الكتب.' : 'مش قادر أحمل قسم الصوتيات دلوقتي — حاول تاني بعد لحظة.' });
         return;
       }
       const rows = r.books.map(b => ([{
@@ -3918,7 +3918,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v91|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v92|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4076,7 +4076,25 @@ async function handleApi(env, request, path, ctx2) {
       const { books, hasMore } = await audioBookList(env, q, off, limit);
       const sorted = sortAudioBooks(extraBooks.concat(books));
       return json({ books: sorted.map(b => Object.assign({}, b, { cover: b.cover || audioCoverUrl(b) })), hasMore, total: q ? null : await audioCount(env) });
-    } catch (e) { snapNote(); return json({ books: [], hasMore: false, total: 0, error: 'db' }); }
+    } catch (e) {
+      snapNote();
+      // فallback: نسخة ثابتة من فهرس الصوتيات مرفوعة مع السنابشوت، عشان القسم
+      // مايقولش «بيتجهّز» لما D1 يخلص حده اليومي.
+      try {
+        const st = await snapGet('/audio.json');
+        if (st && Array.isArray(st.books) && st.books.length) {
+          let list = st.books;
+          if (q) {
+            const tq = String(q).trim(), nq = norm(q);
+            list = list.filter(b => String(b.title || '').includes(tq) || String(b.author || '').includes(tq) || String(b.title || '').includes(nq));
+          }
+          const all = sortAudioBooks(extraBooks.concat(list));
+          const page = all.slice(off, off + limit + 1);
+          return json({ books: page.slice(0, limit).map(b => Object.assign({}, b, { cover: b.cover || audioCoverUrl(b) })), hasMore: page.length > limit, total: q ? null : (st.total || all.length), snapshot: true });
+        }
+      } catch (e2) {}
+      return json({ books: [], hasMore: false, total: 0, error: 'db', message: 'مش قادر أحمل دلوقتي — حاول تاني بعد لحظة.' });
+    }
   }
 
   if (path === '/api/audio/book') {
