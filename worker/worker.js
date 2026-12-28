@@ -3830,7 +3830,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v68|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v69|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4843,7 +4843,7 @@ async function favMigrate(env, uid) {
 }
 function publicFile(f) {
   return {
-    id: f.id, title: f.title, file_name: f.file_name || f.title, author: f.author, ext: f.ext, is_audio: isAudioExt(f.ext),
+    id: f.id, title: cleanDisplayTitle(f.title), file_name: cleanDisplayTitle(f.file_name || f.title) || cleanDisplayTitle(f.title), author: f.author, ext: f.ext, is_audio: isAudioExt(f.ext),
     size_bytes: f.size_bytes, size: fmtSize(f.size_bytes),
     channel: f.channel, link: f.link,
     deliverable: Boolean(f.file_id) || f.delivery === 'copy',
@@ -5139,9 +5139,27 @@ async function coverStoreFromPhoto(env, fileId, id) {
 
 // A real cover for a catalog file that has no artwork of its own: a book-shaped
 // card in the site's palette, seeded from the id so a book always looks the same.
+// تنضيف العنوان المعروض — دالة واحدة للواجهة والغلاف مع بعض. بتشيل بادئات
+// المصدر (olmaa01098، Quraan01234_، Aqidah001)، الشرطات السفلية، النجوم،
+// الأسطر الجديدة، الامتدادات، وأكواد hex الطويلة.
+const SRC_PREFIX_RE = /^\s*(?:olmaa\d+|quraan\d+[_-]?|aqidah\d+[_-]?|book\d+[_-]?|kitab\d+[_-]?)\s*/i;
+const HEX_RE = /\b[0-9a-f]{10,}\b/gi;
+function cleanDisplayTitle(t) {
+  let s = String(t == null ? '' : t);
+  if (!s) return '';
+  s = s.replace(/\.[A-Za-z0-9]{1,5}\s*$/, ' ');
+  s = s.replace(/[\r\n\t]+/g, ' ');
+  s = s.replace(/[*_]+/g, ' ');
+  s = s.replace(SRC_PREFIX_RE, ' ');
+  s = s.replace(HEX_RE, ' ');
+  s = s.replace(/[«»]/g, ' ');
+  s = s.replace(/\s+/g, ' ').trim();
+  // لو التنضيف شال كل حاجة، منرجّعش نص فاضي: الأصل أنضف من غلاف فاضي.
+  return s || String(t).replace(/\s+/g, ' ').trim();
+}
 function bookCover(row) {
   const id = Number(row && row.id) || 0;
-  const title = String((row && (row.title || row.file_name)) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const title = cleanDisplayTitle(row && (row.title || row.file_name)).slice(0, 90) || 'بدون عنوان';
   const author = String((row && row.author) || '').replace(/\s+/g, ' ').trim().slice(0, 50);
   const ext = String((row && row.ext) || '').toUpperCase().slice(0, 5);
   const ex = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -5181,7 +5199,7 @@ function bookCover(row) {
 }
 
 function generatedCover(b) {
-  const title = String((b && b.title) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const title = cleanDisplayTitle(b && b.title).slice(0, 90) || 'بدون عنوان';
   const author = String((b && b.author) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const words = title.split(' ').filter(Boolean);
