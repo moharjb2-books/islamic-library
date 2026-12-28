@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228u';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228v';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -5500,6 +5500,15 @@ async function handleFetch(request, env, ctx) {
 
     if (path.startsWith('/f/')) return handleFileStream(env, request);
 
+    if (path === '/ingest/cover-size') {
+      const url1 = new URL(request.url);
+      if (url1.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      const stub = await coverDo(env);
+      if (!stub) return json({ ok: false }, 500);
+      const r = await stub.fetch('https://fav/size');
+      return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+    }
+
     if (path.startsWith('/api/')) return handleApi(env, request, path, ctx);
 
     return json({ error: 'not found' }, 404, false);
@@ -5524,6 +5533,14 @@ export class FavStore {
   async fetch(request) {
     const u = new URL(request.url);
     const sqlc = this.state.storage.sql;
+    if (u.pathname === '/size') {
+      let db = 0;
+      try { db = sqlc.databaseSize || 0; } catch (e) {}
+      let tot = { c: 0, bytes: 0 }, byKind = [];
+      try { const r = [...sqlc.exec('SELECT COUNT(*) c, COALESCE(SUM(LENGTH(jpeg)),0) b FROM covers')][0]; tot = { c: Number(r.c || 0), bytes: Number(r.b || 0) }; } catch (e) {}
+      try { byKind = [...sqlc.exec('SELECT kind, COUNT(*) c, COALESCE(SUM(LENGTH(jpeg)),0) b FROM covers GROUP BY kind')].map(r => ({ kind: r.kind, c: Number(r.c || 0), bytes: Number(r.b || 0) })); } catch (e) {}
+      return Response.json({ databaseSize: db, covers: tot, byKind });
+    }
     if (u.pathname.startsWith('/img/')) {
       const cid = Number(u.pathname.slice(5)) || 0;
       const rows = [...sqlc.exec('SELECT jpeg, kind FROM covers WHERE id = ?', cid)];
