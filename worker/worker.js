@@ -698,7 +698,9 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
   const CHUNK_FETCH_MAX = 16;
   const SCAN_MAX = 9000;
   const BATCH = 60;
-  const seq = ordered;  // null => walk cand newest-first
+  // مع cursor بالـid بنمشي على cand المرتّبة بالـid (مش ordered بالصلة)،
+  // وإلا الفهرس اللي بنحسب عليه مختلف عن اللي بنمشي عليه.
+  const seq = afterId ? null : ordered;
   const total = seq ? seq.length : cand.length;
   const gAt = k => (seq ? seq[k] : cand[total - 1 - k]);
   const pool = [];
@@ -3771,7 +3773,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v49|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v50|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
