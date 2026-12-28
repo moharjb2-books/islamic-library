@@ -789,7 +789,9 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
   const hasMore = next !== null;
   // العدّاد لازم يعبّر عن كل المطابقات مش عن الشريحة اللي اتفحصت في الصفحة دي،
   // وإلا بيطلع أقل من عدد الكروت نفسها.
-  const allCount = Math.max(sortedAll.length, Array.isArray(cand) ? cand.length : 0);
+  // العدّاد = النتائج الفعلية القابلة للعرض بعد التنقية وإزالة التكرار، مش عدد
+  // صفوف المطابقة الخام (اللي بيعدّ المكرر والمهمل فيطلع أكبر من اللي بيشوفه المستخدم).
+  const allCount = sortedAll.length;
   return { items: sortedAll.slice(offset, offset + limit), hasMore, next,
            counts: { all: allCount, capped: more, total: allCount }, fuzzy };
 }
@@ -3822,7 +3824,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v63|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v64|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
