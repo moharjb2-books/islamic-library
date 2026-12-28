@@ -34,4 +34,6 @@ if [ $RC -ne 0 ]; then
   npx wrangler rollback --yes 2>&1 | tail -4
   exit $RC
 fi
+# فحص إضافي (غير حاجز): رسالة بمرفقين لازم يظهروا مستقلين في البحث.
+python3 scripts/twoattach_check.py || echo "WARN | two attachments | check failed (non-blocking)"
 echo "=== DEPLOY OK ==="
