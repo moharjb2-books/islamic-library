@@ -3549,16 +3549,21 @@ async function handleApi(env, request, path, ctx2) {
   try { STORE_CH = String(settings.audio_store_channel || 'zad_audiobooks'); } catch (e) { STORE_CH = 'zad_audiobooks'; }
 
   if (path === '/api/stats') {
-    // Count what the user can actually reach: the full snapshot catalog.
+    // The number users see must be the real catalog, not a frozen snapshot:
+    // read D1 live (cached 60s) and fall back to the snapshot only if D1 fails.
+    try {
+      const files = await liveFilesCount(env);
+      let channels = 0;
+      try {
+        const ch = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
+        channels = Number(ch && ch.c) || 0;
+      } catch (e) { channels = 0; }
+      if (files) return json({ files, channels, snapshot: false, deduped: false });
+    } catch (e) {}
     try {
       const meta = await snapMeta();
       if (meta && meta.files) return json({ files: meta.files, channels: meta.channels || 0, snapshot: true, deduped: false });
     } catch (e) {}
-    try {
-      const files = { c: await d1FilesCount(env) };
-      const channels = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
-      return json({ files: files.c || 0, channels: channels.c || 0 });
-    } catch (e) { snapNote(); }
     const meta = await snapMeta();
     return json({ files: meta.files || 0, channels: meta.channels || 0, snapshot: true });
   }
@@ -4023,6 +4028,20 @@ async function handleApi(env, request, path, ctx2) {
           channels: chans.results || [], forced: forced.results || [], settings,
         };
         snapRecovered();
+        // The stored channel counters drifted to zero; recompute them from the
+        // files table so the panel shows real per-channel totals and the newest
+        // message id instead of 0.
+        try {
+          const g = await withTimeout(env.DB.prepare(
+            "SELECT channel, COUNT(*) AS total, MAX(message_id) AS last_msg FROM files WHERE channel != '' GROUP BY channel"
+          ).all(), 4000);
+          const m = new Map();
+          for (const x of (g.results || [])) m.set(String(x.channel || '').toLowerCase(), x);
+          for (const c of (p.channels || [])) {
+            const k = m.get(String(c.username || '').toLowerCase());
+            if (k) { c.file_count = Number(k.total) || 0; c.last_message_id = Number(k.last_msg) || 0; }
+          }
+        } catch (e) {}
         overviewCache = { at: now, s: p };
         return json(p);
       } catch (e) {
@@ -4031,6 +4050,36 @@ async function handleApi(env, request, path, ctx2) {
         overviewCache = { at: now, s: p };
         return json(p);
       }
+    }
+
+    // Proof that the daily sync really ran: when it last wrote, and what came
+    // in over the past 24 hours per channel. Reads D1 directly so it cannot be
+    // faked by the snapshot.
+    if (path === '/api/admin/sync-stats') {
+      const now = Date.now();
+      if (syncStatsCache.v && now - syncStatsCache.at < 300000) return json(syncStatsCache.v);
+      const since = Math.floor(now / 1000) - 86400;
+      let rows = [];
+      try {
+        const r = await withTimeout(env.DB.prepare(
+          `SELECT channel, COUNT(*) AS total, MAX(message_id) AS last_msg,
+                  SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS added_24h
+             FROM files WHERE channel != '' GROUP BY channel`
+        ).bind(since).all(), 6000);
+        rows = r.results || [];
+      } catch (e) { snapNote(); return dbDown(); }
+      let lastSync = 0;
+      try { lastSync = Number(settings['sync:last'] || 0) || 0; } catch (e) { lastSync = 0; }
+      const out = {
+        last_sync_at: lastSync,
+        last_sync_iso: lastSync ? new Date(lastSync * 1000).toISOString() : '',
+        added_24h: rows.reduce((s, x) => s + (Number(x.added_24h) || 0), 0),
+        channels: rows
+          .map(x => ({ channel: x.channel, total: Number(x.total) || 0, last_message_id: Number(x.last_msg) || 0, added_24h: Number(x.added_24h) || 0 }))
+          .sort((a, b) => b.added_24h - a.added_24h),
+      };
+      syncStatsCache = { at: now, v: out };
+      return json(out);
     }
 
     if (path === '/api/admin/users') {
@@ -5232,6 +5281,7 @@ async function handleIngest(env, request) {
   // Account for the bulk writes (insert + FTS index row) so the budget guard
   // knows how much of the daily allowance the crawler used.
   if (added > 0) await addWriteUsage(env, added * 2);
+  if (added > 0) await markSync(env);
   return json({ ok: true, added }, 200, false);
 }
 
@@ -5270,6 +5320,29 @@ let d1CountsCache = { at: 0, v: null };
 // plus the admin page call it all day. The files total moves slowly, so it is
 // cached for 6 hours, shared across isolates through the colo cache.
 let d1FilesCache = { at: 0, c: null };
+let syncStatsCache = { at: 0, v: null };
+let lastSyncWrite = 0;
+// Stamp the moment a sync actually put books in, at most once every 10 minutes
+// so the cron does not spend its write budget on the timestamp itself.
+async function markSync(env) {
+  const now = Date.now();
+  if (now - lastSyncWrite < 10 * 60 * 1000) return;
+  lastSyncWrite = now;
+  try {
+    await env.DB.prepare("INSERT INTO settings(key, value) VALUES('sync:last', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .bind(String(Math.floor(now / 1000))).run();
+  } catch (e) {}
+}
+// Live D1 total: one COUNT(*), cached a minute. Used by /api/stats so the number
+// users see is the real catalog and not a snapshot taken days ago.
+let liveFilesCache = { at: 0, c: 0 };
+async function liveFilesCount(env) {
+  if (liveFilesCache.c && Date.now() - liveFilesCache.at < 60 * 1000) return liveFilesCache.c;
+  const r = await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files').first(), 4000);
+  const c = Number(r && r.c) || 0;
+  if (c) liveFilesCache = { at: Date.now(), c };
+  return c;
+}
 async function d1FilesCount(env) {
   // The maintained counter is a single-row read, so keep it fresh (1 minute)
   // instead of caching it for hours: an accurate total costs 1 row, not 100k.
