@@ -5349,7 +5349,8 @@ async function liveFilesCount(env) {
   // One number everywhere: the same counter the admin panel shows (snapshot
   // total plus the books bundled in the worker), so users and the panel can
   // never disagree. A raw D1 COUNT(*) is not the catalog: D1 holds a slice.
-  const c = Number(await d1FilesCount(env)) || 0;
+  let c = Number(await d1FilesCount(env)) || 0;
+  if (!c) { d1FilesCache = { at: 0, c: null }; c = Number(await d1FilesCount(env)) || 0; }
   if (c) liveFilesCache = { at: Date.now(), c };
   return c;
 }
