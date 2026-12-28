@@ -4310,10 +4310,10 @@ async function handleApi(env, request, path, ctx2) {
           await env.DB.prepare('INSERT INTO title_fixes(id, title, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, at = excluded.at')
             .bind(id, t, Math.floor(Date.now() / 1000)).run();
           // فهرس FTS بيتحدث بالـINSERT بس، فالتعديل لازم يحدّث صف الفهرس كمان
-          try {
-            await env.DB.prepare('DELETE FROM files_fts WHERE rowid = ?').bind(id).run();
-            await env.DB.prepare('INSERT INTO files_fts(rowid, title_norm, author_norm) SELECT id, title_norm, author_norm FROM files WHERE id = ?').bind(id).run();
-          } catch (e) {}
+          // جدول FTS محتواه خارجي (content=''): الحذف العادي بيرمي، والكتابة
+          // المباشرة بالـrowid هي الطريقة الصح. بنجرّب الاتنين كل واحد لوحده.
+          try { await env.DB.prepare("INSERT INTO files_fts(files_fts, rowid, title_norm, author_norm) SELECT 'delete', id, title_norm, author_norm FROM files WHERE id = ?").bind(id).run(); } catch (e) {}
+          try { await env.DB.prepare('INSERT INTO files_fts(rowid, title_norm, author_norm) SELECT id, title_norm, author_norm FROM files WHERE id = ?').bind(id).run(); } catch (e) {}
           titleFixCache = { at: 0, map: new Map() };
           if (r && r.meta && r.meta.changes > 0) n++;
         } catch (e) {}
