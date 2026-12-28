@@ -361,13 +361,13 @@ const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : 
 if (tg) {
   try { tg.ready(); } catch (e) {}
   // مش بنعمل expand تلقائي: عشان الميني آب يفتح كورقة فوق الشات
-  // والشات يفضل شغال في الخلفية. التكبير بيبقى بزرار المستخدم.
+  // والشات يفضل شغال في الخلفية.
   try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(false); } catch (e) {}
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
-const APP_VERSION = 'v20261228l';   // رقم واحد للنسخة، مكتوب في مكان واحد
+
+const APP_VERSION = 'v20261228m';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -837,7 +837,6 @@ if (NO_INIT) {
 function headerHtml(title, sub) {
   const dark = currentTheme() === 'dark';
   return `<div class="hero"><div class="top"><span>مكتبة الكتب</span>
-    <button class="theme-btn expand-btn" onclick="expandApp()" aria-label="تكبير">تكبير</button>
     <button class="theme-btn" onclick="toggleTheme()" aria-label="تبديل الوضع">${dark
       ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/></svg>'
       : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>'}</button></div>
