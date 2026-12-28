@@ -183,6 +183,13 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 .card .fsize { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
 .card .audiolabel { background: var(--cta); color: var(--cta-ink); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
 .card .author { font-size: 12.5px; color: var(--muted); margin-bottom: 9px; }
+.detail { padding: 18px 16px 96px; text-align: center; }
+.detail-cover img { width: 190px; max-width: 60vw; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+.detail h2 { font-size: 18px; margin: 14px 0 6px; line-height: 1.5; }
+.detail .author { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.detail .tags { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin: 8px 0; }
+.detail-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+
 .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .tag { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 7px; }
 .tag.ext { background: var(--tag-bg); color: var(--tag-ink); }
@@ -570,7 +577,7 @@ function cardHtml(f) {
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <div class="info">
-      <h3>${esc(displayTitle(f))}</h3>
+      <h3 style="cursor:pointer" onclick="openBookDetail(${f.id})">${esc(displayTitle(f))}</h3>
       <div class="tags">
         <span class="tag ext">${esc(kind)}</span>
         ${f.size ? `<span class="tag size" dir="ltr">${esc(f.size)}</span>` : ''}
@@ -1304,11 +1311,50 @@ function loadView(cb) {
   } catch (e) {}
   fallback();
 }
+// صفحة تفاصيل كتاب PDF: العنوان، المؤلف (لو موجود)، الحجم، القناة المصدر،
+// وتحميل/مشاركة/مفضلة. الصوتيات ليها صفحة أجزاء كاملة، وده مقابلها للكتب.
+window.openBookDetail = async function (id) {
+  const app = document.getElementById('app');
+  app.innerHTML = headerHtml('تفاصيل الكتاب', 'جارٍ التحميل...') + `<div class="spin">جارٍ التحميل...</div>` + navHtml();
+  let item = null;
+  try {
+    const r = await api('/api/file?id=' + id);
+    item = (r && r.item) || null;
+  } catch (e) { item = null; }
+  if (!item) { toast('تعذّر تحميل الكتاب'); return render(); }
+  state.bookDetail = item;
+  render();
+};
+window.closeBookDetail = function () { state.bookDetail = null; render(); };
+
+function renderBookDetail() {
+  const f = state.bookDetail || {};
+  const isFav = !!state.favs[f.id];
+  const author = cleanTitleText(f.author || '');
+  const kind = String(f.ext || '').toUpperCase();
+  const meta = [kind, f.size, f.channel ? ('@' + String(f.channel).replace(/^@/, '')) : ''].filter(Boolean);
+  const body = `<div class="detail">
+    <div class="detail-cover"><img src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" onerror="this.style.display='none'"></div>
+    <h2>${esc(displayTitle(f))}</h2>
+    ${author ? `<div class="author">${esc(author)}</div>` : ''}
+    <div class="tags">${meta.map(x => `<span class="tag">${esc(x)}</span>`).join('')}</div>
+    <div class="detail-actions">
+      <button class="dl" onclick="download(${f.id}, true)">تحميل</button>
+      <button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button>
+      <button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button>
+    </div>
+    <button class="dl act" style="width:100%;margin-top:14px" onclick="closeBookDetail()">رجوع</button>
+  </div>`;
+  const app = document.getElementById('app');
+  app.innerHTML = headerHtml('تفاصيل الكتاب', '') + body + navHtml();
+}
+
 function render() {
   if (state.isAdminView) return;
   saveView();
   const app = document.getElementById('app');
   if (state.tab === 'dl') return renderHistory();
+  if (state.bookDetail) return renderBookDetail();
   if (state.tab === 'audio') return state.audioBook ? renderAudioBook() : renderAudioList();
 
   const title = (state.tab === 'favs' || state.favOnly) ? 'المفضلة' : (state.q ? 'نتائج البحث' : 'ماذا تريد أن تقرأ اليوم؟');
