@@ -3809,6 +3809,7 @@ async function handleApi(env, request, path, ctx2) {
       }
     }
     local = dedupeRows(local);
+    local = await applyTitleFixes(env, local);
     // مرة أخيرة قبل العرض: أي كتاب مكرر بنفس العنوان بيتشال (البحث واللستة).
     if (q) local = dedupeRows(local);
     const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
@@ -4301,6 +4302,11 @@ async function handleApi(env, request, path, ctx2) {
         if (!id || t.length < 2) continue;
         try {
           const r = await env.DB.prepare('UPDATE files SET title = ?, title_norm = ? WHERE id = ?').bind(t, norm(t), id).run();
+          // السنابشوت مش بيتحدث بالـUPDATE، فالتصحيح بيتخزن كمان في title_fixes
+          await env.DB.prepare('CREATE TABLE IF NOT EXISTS title_fixes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, at INTEGER)').run();
+          await env.DB.prepare('INSERT INTO title_fixes(id, title, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, at = excluded.at')
+            .bind(id, t, Math.floor(Date.now() / 1000)).run();
+          titleFixCache = { at: 0, map: new Map() };
           if (r && r.meta && r.meta.changes > 0) n++;
         } catch (e) {}
       }
@@ -4956,6 +4962,32 @@ async function dropDeleted(env, items) {
   const dead = await deletedIds(env);
   if (!dead.size) return items;
   return items.filter(it => !dead.has(Number(it && it.id)));
+}
+
+
+// تصحيحات عناوين تعيش فوق السنابشوت: الصف في السنابشوت مقفول، فالتصحيح
+// بيتخزن في جدول صغير وبيتطبّق وقت العرض (بحث/أحدث الإضافات/البوت).
+let titleFixCache = { at: 0, map: new Map() };
+async function titleFixes(env) {
+  if (Date.now() - titleFixCache.at < 60000) return titleFixCache.map;
+  const map = new Map();
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS title_fixes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, at INTEGER)').run();
+    const r = await env.DB.prepare('SELECT id, title FROM title_fixes').all();
+    for (const x of (r.results || [])) map.set(Number(x.id), String(x.title || ''));
+  } catch (e) {}
+  titleFixCache = { at: Date.now(), map };
+  return map;
+}
+async function applyTitleFixes(env, items) {
+  if (!Array.isArray(items) || !items.length) return items;
+  const map = await titleFixes(env);
+  if (!map.size) return items;
+  for (const it of items) {
+    const fix = map.get(Number(it && it.id));
+    if (fix) { it.title = fix; it.title_norm = norm(fix); }
+  }
+  return items;
 }
 
 async function coverStoreFromPhoto(env, fileId, id) {
