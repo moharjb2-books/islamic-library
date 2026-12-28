@@ -3907,7 +3907,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v84|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v85|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4934,8 +4934,8 @@ async function favMigrate(env, uid) {
   } catch (e) { return null; }
 }
 function publicFile(f) {
-  return {
-    id: f.id, title: cleanDisplayTitle(f.title), file_name: cleanDisplayTitle(f.file_name || f.title) || cleanDisplayTitle(f.title), author: f.author, ext: f.ext, is_audio: isAudioExt(f.ext),
+  const out = {
+    id: f.id, title: cleanDisplayTitle(f.title), file_name: cleanDisplayTitle(f.file_name || f.title) || cleanDisplayTitle(f.title), author: String(f.author || '').trim(), ext: f.ext, is_audio: isAudioExt(f.ext),
     size_bytes: f.size_bytes, size: fmtSize(f.size_bytes),
     channel: f.channel, link: f.link,
     deliverable: Boolean(f.file_id) || f.delivery === 'copy',
@@ -4945,6 +4945,10 @@ function publicFile(f) {
     delivery: f.delivery || (String(f.channel || '') === '6015972238' ? 'copy' : ''),
     bot: null,
   };
+  // مؤلف فاضي مايتعرضش أصلًا: ٩٩٪ من الكتالوج بلا مؤلف، والحقل الفاضي بيوهم
+  // إن فيه بيانات ناقصة.
+  if (!out.author) delete out.author;
+  return out;
 }
 
 // ---------- audiobooks (قسم الكتب الصوتية) ----------
