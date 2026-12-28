@@ -1776,19 +1776,18 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       }
     } catch (e) {}
   }
-  if (!snapOn && !q && offset === 0) {
+  if (!q && offset === 0) {
+    // "Latest additions" is a date list. Merge the live D1 rows with the
+    // snapshot page and sort the whole page by created_at — never by id, whose
+    // order has nothing to do with when a book was added (bulk imports carry
+    // huge ids and used to sit on top of everything added since).
     try {
       const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 2500);
       const have = new Set(base.items.map(x => titleKey(x.file_name || x.title)));
       const add = (live.items || []).filter(r => !have.has(titleKey(r.file_name || r.title)));
-      // "Latest additions" is a date list: merge both sources and sort by the
-      // row's own created_at, so a book uploaded after the snapshot build shows
-      // up at the top instead of behind the snapshot's stale newest rows.
-      if (add.length) {
-        const all = add.concat(base.items);
-        all.sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
-        base.items = all.slice(0, limit);
-      }
+      const all = add.concat(base.items);
+      all.sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+      base.items = all.slice(0, limit);
     } catch (e) {}
   }
   // One search for both the bot and the mini app: the bundle-only books (ids
@@ -2399,6 +2398,14 @@ async function handleUpdate(env, update, ctx2) {
             ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
             : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
+      // الغلاف الحقيقي ببلاش: تليجرام بيولّد صورة مصغّرة لأول صفحة من الملف،
+      // فنحفظ file_id بتاعها كغلاف من غير ما نخزن أي بايت عندنا.
+      if (stored && newFileId) {
+        try {
+          const th = doc.thumb || (Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
+          if (th && th.file_id) await coverTgPut(env, newFileId, th.file_id);
+        } catch (e) {}
+      }
       // كل إضافة من الأدمن: نسأله بغلاف ولا بدون (طلب المالك 28 ديسمبر)
       if (stored && newFileId) {
         try {
@@ -4907,11 +4914,16 @@ function bookCover(row) {
     if ((line + ' ' + w).trim().length > 13 && line) { lines.push(line.trim()); line = w; } else line += ' ' + w;
   }
   if (line.trim()) lines.push(line.trim());
-  const shown = lines.slice(0, 5);
-  const lh = 46;
+  // النص لازم يفضل جوه الكادر: بنقيس أطول سطر ونصغّر الخط على قد ما يلزم،
+  // وبعد ٥ سطور بنقصّ بعلامة حذف بدل ما السطر يخرج بره الصورة.
+  let shown = lines.slice(0, 5);
+  if (lines.length > 5) shown[4] = shown[4].replace(/\s+\S*$/, '') + '…';
+  const maxLen = shown.reduce((m, l) => Math.max(m, l.length), 1);
+  const fs = Math.max(15, Math.min(34, Math.floor(330 / (maxLen * 0.52))));
+  const lh = Math.round(fs * 1.35);
   const y0 = 300 - ((shown.length - 1) * lh) / 2;
   const texts = shown.map((l, i) =>
-    `<text x="200" y="${y0 + i * lh}" text-anchor="middle" fill="#FFF6EC" font-size="34" font-weight="bold" font-family="serif" direction="rtl">${ex(l)}</text>`
+    `<text x="200" y="${y0 + i * lh}" text-anchor="middle" fill="#FFF6EC" font-size="${fs}" font-weight="bold" font-family="serif" direction="rtl">${ex(l)}</text>`
   ).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600">`
     + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pal[0]}"/><stop offset="1" stop-color="${pal[1]}"/></linearGradient></defs>`
