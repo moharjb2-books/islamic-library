@@ -769,7 +769,7 @@ async function loadMore() {
   state.loadingMore = true;
   const btn = document.getElementById('moreBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'جارٍ التحميل...'; }
-  const r = await api(`/api/search?q=${encodeURIComponent(state.q)}&ext=${state.ext}&off=${state.next != null ? state.next : state.items.length}`);
+  const r = await api(`/api/search?q=${encodeURIComponent(state.q)}&ext=${state.ext}&per=50&off=${state.next != null ? state.next : state.items.length}`);
   state.loadingMore = false;
   if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'عرض المزيد ⬇'; } return toast(r.message || 'تعذّر التحميل'); }
   state.items = state.items.concat(r.items || []);
