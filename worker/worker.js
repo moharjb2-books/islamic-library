@@ -4288,8 +4288,11 @@ async function handleApi(env, request, path, ctx2) {
     }
 
     // تصحيح عنوان كتاب (أو دفعة): الأدمن يبعت {id, title} أو {items:[{id,title}]}
-    if (path === '/api/admin/retitle' && request.method === 'POST') {
-      const list = Array.isArray(body.items) ? body.items : (body.id ? [{ id: body.id, title: body.title }] : []);
+    if (path === '/api/admin/retitle') {
+      const qid = Number(url.searchParams.get('id') || 0);
+      const qtitle = String(url.searchParams.get('title') || '');
+      const src = (request.method === 'POST' && body && Object.keys(body).length) ? body : { id: qid, title: qtitle };
+      const list = Array.isArray(src.items) ? src.items : (src.id ? [{ id: src.id, title: src.title }] : []);
       if (!list.length) return json({ error: 'bad request' }, 400);
       let n = 0;
       for (const it of list.slice(0, 200)) {
