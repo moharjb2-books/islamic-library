@@ -127,10 +127,9 @@ def catalog_checks():
         s2 = str(x or '').replace('_', ' ').replace('.pdf', ' ')
         return _re.sub(r'\s+', ' ', s2).strip()[:40]
     # أحدث صف مش عنوانه مكسور (نفس فلتر الواجهة)
-    import re as _re2
-    # عناوين الكتب نفسها فيها شرطات سفلية وأرقام، فمفيش فلترة على الشكل:
-    # بنقارن أحدث صف فعلي بأول ٣ عناصر في القائمة.
-    _ = _re2
+    # أحدث صف عنوانه فيه حروف عربية (نفس قاعدة العرض: أسماء الهاش/الكود مستبعدة)
+    _ar = [x for x in newest if _re2.search(r'[\u0621-\u064A]', str(x.get('title') or ''))]
+    if _ar: newest = _ar
     ok7 = False
     note7 = 'newest=%s(%s) latest_top=%s' % (newest[0].get('id') if newest else '-',
         str(newest[0].get('title') or '')[:28] if newest else '-',
