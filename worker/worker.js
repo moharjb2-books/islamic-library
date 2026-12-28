@@ -3788,7 +3788,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v56|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v57|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4172,13 +4172,18 @@ async function handleApi(env, request, path, ctx2) {
 
   // Ops on the favourites store, for the owner's maintenance only.
   if (path === '/api/favdebug') {
-    {
-      const _fu = await apiUser(env, request).catch(() => null);
-      if (!_fu || String(_fu.id) !== String(env.OWNER_ID)) return json({ error: 'nope' }, 403);
-    }
-    const op = url.searchParams.get('op') || 'load';
-    const uid = url.searchParams.get('uid') || env.OWNER_ID;
-    const out = await favDo(env, { op, uid: String(uid), id: Number(url.searchParams.get('id') || 0), list: [], item: null });
+    // تشخيص المفضّلة للمالك بس: POST + initData موقّع + عمليات محدودة + أثر.
+    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+    const _fu = await apiUser(env, request).catch(() => null);
+    if (!_fu || String(_fu.id) !== String(env.OWNER_ID)) return json({ error: 'nope' }, 403);
+    const ALLOWED = ['load', 'save', 'add', 'del', 'merge'];
+    let body = {};
+    try { body = await request.json(); } catch (e) { body = {}; }
+    const op = String(body.op || url.searchParams.get('op') || 'load');
+    if (!ALLOWED.includes(op)) return json({ error: 'bad_op', allowed: ALLOWED }, 400);
+    const uid = String(body.uid || url.searchParams.get('uid') || env.OWNER_ID);
+    const out = await favDo(env, { op, uid, id: Number(body.id || url.searchParams.get('id') || 0), list: [], item: null });
+    try { console.log(JSON.stringify({ ev: 'favdebug', by: String(_fu.id), op, uid, at: Math.floor(Date.now() / 1000) })); } catch (e) {}
     return json({ op, uid, out });
   }
 
