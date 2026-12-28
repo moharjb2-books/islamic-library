@@ -3830,7 +3830,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v69|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v70|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -5535,10 +5535,7 @@ async function handleIngest(env, request) {
         out.audioPick = await env.DB.prepare("SELECT id, book_id, file_id, size_bytes FROM audio_files WHERE file_id <> '' AND size_bytes < 15000000 LIMIT 1").first();
       } catch (e) { out.pickErr = String(e).slice(0, 100); }
     }
-    const uq = Number(url.searchParams.get('usr') || 0);
-    if (uq) { try { out.user = await env.DB.prepare('SELECT user_id, first_name, last_seen, mini_welcomed, mini_wel_at FROM users WHERE user_id = ?').bind(uq).first(); } catch (e) { out.userErr = String(e).slice(0, 80); } }
-    const skey = url.searchParams.get('skey');
-    if (skey) { try { out.setting = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(skey).first(); } catch (e) { out.settingErr = String(e).slice(0, 80); } }
+    // مفيش صفوف مستخدمين ولا أي مفتاح settings من هنا: المسار ده لخط الرفع بس.
     return json(out);
   }
 
@@ -5805,6 +5802,20 @@ async function liveFilesCount(env) {
   if (!c) { d1FilesCache = { at: 0, c: null }; c = Number(await d1FilesCount(env)) || 0; }
   if (c) liveFilesCache = { at: Date.now(), c };
   return c;
+}
+// عدد ملفات الكتالوج: من العدّاد المحفوظ في settings (بدون COUNT(*) على ١٠٥ ألف
+// صف)، وبعدها من السنابشوت. الدالة دي كانت مستخدمة في ٣ مواضع ومش معرّفة خالص،
+// فكانت بترمي ReferenceError وتخلي الـisolate في وضع «الداتابيز واقعة».
+async function d1FilesCount(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'files_count'").first();
+    const n = Number(row && row.value) || 0;
+    if (n > 0) return n;
+  } catch (e) { snapNote(); }
+  try {
+    const m = await snapMeta();
+    return Number(m && m.files) || 0;
+  } catch (e) { return 0; }
 }
 // Read-cheap counts. COUNT(*) over files reads every row (~100k per call), and
 // the monitor plus the admin page ask for totals all day, so: files comes from
