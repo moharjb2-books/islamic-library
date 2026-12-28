@@ -5346,8 +5346,23 @@ async function markSync(env) {
 let liveFilesCache = { at: 0, c: 0 };
 async function liveFilesCount(env) {
   if (liveFilesCache.c && Date.now() - liveFilesCache.at < 60 * 1000) return liveFilesCache.c;
-  const r = await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files').first(), 15000);
-  const c = Number(r && r.c) || 0;
+  // The reachable catalog is the snapshot plus everything D1 took in after it
+  // was built. A raw COUNT(*) from D1 is only the recent slice, so adding the
+  // snapshot total is what makes the number users see correct.
+  let base = 0, gen = 0;
+  try {
+    const meta = await snapMeta();
+    base = Number(meta && meta.files) || 0;
+    gen = Math.floor(new Date((meta && meta.generated_at) || 0).getTime() / 1000) || 0;
+  } catch (e) { base = 0; gen = 0; }
+  let extra = 0;
+  try {
+    const r = gen
+      ? await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files WHERE created_at > ?').bind(gen).first(), 8000)
+      : await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files').first(), 8000);
+    extra = Number(r && r.c) || 0;
+  } catch (e) { extra = 0; }
+  const c = base + extra;
   if (c) liveFilesCache = { at: Date.now(), c };
   return c;
 }
