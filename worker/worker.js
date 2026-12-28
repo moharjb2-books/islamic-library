@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228x';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228y';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -5536,10 +5536,13 @@ export class FavStore {
     if (u.pathname === '/size') {
       let db = 0;
       try { db = sqlc.databaseSize || 0; } catch (e) {}
+      let pages = {};
+      try { const r1 = [...sqlc.exec('PRAGMA page_count')][0]; const r2 = [...sqlc.exec('PRAGMA freelist_count')][0]; const r3 = [...sqlc.exec('PRAGMA page_size')][0];
+        pages = { page_count: Number(Object.values(r1)[0] || 0), freelist: Number(Object.values(r2)[0] || 0), page_size: Number(Object.values(r3)[0] || 0) }; } catch (e) { pages = { err: String(e).slice(0, 80) }; }
       let tot = { c: 0, bytes: 0 }, byKind = [];
       try { const r = [...sqlc.exec('SELECT COUNT(*) c, COALESCE(SUM(LENGTH(jpeg)),0) b FROM covers')][0]; tot = { c: Number(r.c || 0), bytes: Number(r.b || 0) }; } catch (e) {}
       try { byKind = [...sqlc.exec('SELECT COALESCE(kind,\'\') AS k, COUNT(*) AS c, COALESCE(SUM(LENGTH(jpeg)),0) AS b FROM covers GROUP BY 1')].map(r => ({ kind: String(r.k), c: Number(r.c || 0), bytes: Number(r.b || 0) })); } catch (e) { byKind = [{ err: String(e).slice(0, 120) }]; }
-      return Response.json({ databaseSize: db, covers: tot, byKind });
+      return Response.json({ databaseSize: db, pages, covers: tot, byKind });
     }
     if (u.pathname.startsWith('/img/')) {
       const cid = Number(u.pathname.slice(5)) || 0;
