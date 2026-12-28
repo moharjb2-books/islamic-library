@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
-const APP_VERSION = 'v20261228j';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228k';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -545,8 +545,16 @@ function cardHtml(f) {
   </div>`;
 }
 
-// تنزيل جوه الميني آب: لينك موقّع من السيرفر + tg.downloadFile،
-// فالمستخدم بيفضل في التطبيق والملف بينزل على جهازه من غير ما يفتح المحادثة.
+// قرار محمد: الدوسة على «تحميل» تفتح محادثة البوت وتبعته الملف هناك.
+// لينك t.me?start= بيعمل /start في الشات (حتى لو المستخدم أول مرة) والبوت بيبعت الملف فورًا.
+window.openInBot = function(kind, id, fileId) {
+  const param = kind === 'audio' ? ('adl_' + (fileId ? (id + '_' + fileId) : id)) : ('dl_' + id);
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=' + param;
+  if (tg && tg.openTelegramLink) { try { tg.openTelegramLink(url); return true; } catch (e) {} }
+  return false;
+};
+
+// تنزيل مباشر على الجهاز (اختياري): للكتب اللي البوت عنده file_id ليها.
 window.tryDirectDownload = async function(id, kind, bookId) {
   try {
     const body = kind === 'audio' ? { kind: 'audio', file_id: id, book_id: bookId || 0 } : { file_id: id };
@@ -564,21 +572,20 @@ window.tryDirectDownload = async function(id, kind, bookId) {
 
 window.download = async function(id, direct) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
-  // ضغطة واحدة = طلب واحد: الضغط المتكرر كان بيبعت الملف مرتين.
   const busyKey = 'book:' + id;
   window.__dlBusy = window.__dlBusy || {};
   if (window.__dlBusy[busyKey]) return;
   window.__dlBusy[busyKey] = true;
   try {
-    // الأول: تنزيل مباشر جوه التطبيق. لو الملف مش متاح للتنزيل المباشر
-    // (أكبر من حد البوت أو مالوش file_id) بنرجع لإرساله في المحادثة.
-    if (await window.tryDirectDownload(id, 'book')) { saveHistory(id, f, 'book'); return; }
+    // الافتراضي: افتح البوت وابعت الكتاب (دوسة واحدة، وشغالة لأول مرة كمان)
+    if (window.openInBot('book', id)) { saveHistory(id, f, 'book'); return; }
+    // على المتصفح (مفيش تليجرام): نبعت الملف للمحادثة من غير ما نخرج
     toast('بنبعت الملف للمحادثة…');
     const r = await api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 });
     if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
-    else { toast('الملف اتبعت في محادثة البوت 📤 — تقدر تفتحها من الزرار تحت.'); saveHistory(id, f, 'book'); }
+    else { toast('الملف اتبعت في محادثة البوت 📤'); saveHistory(id, f, 'book'); }
   } catch (e) {
-    toast('تعذّر التنزيل، جرّب تاني.');
+    toast('تعذّر التحميل، جرّب تاني.');
   } finally { delete window.__dlBusy[busyKey]; }
 };
 
@@ -1052,9 +1059,10 @@ window.audioDownload = async function(id, fobj) {
     delete window.__dlBusy[busyKey];
     return;
   }
-  if (await window.tryDirectDownload(id, 'audio', (bk0 && bk0.id) || 0)) {
-    const frowD = state.audioBook && (state.audioBook.files || []).find(f => f.id === id);
-    saveHistory(id, { title: (frowD && (frowD.title || frowD.file_name)) || ('ملف صوتي #' + id) }, 'audio');
+  // الافتراضي: افتح البوت وابعت الجزء هناك
+  if (bk0 && bk0.id && window.openInBot('audio', bk0.id, id)) {
+    const frowA = state.audioBook && (state.audioBook.files || []).find(f => f.id === id);
+    saveHistory(id, { title: (frowA && (frowA.title || frowA.file_name)) || ('ملف صوتي #' + id) }, 'audio');
     delete window.__dlBusy[busyKey];
     return;
   }
