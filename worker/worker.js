@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228r';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228s';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -5206,7 +5206,17 @@ async function coverServe(env, ctx, bid) {
         try { const hit = await caches.default.match(ckBook); if (hit) return hit; } catch (e) {}
         let row = null;
         try { row = await getFileById(env, bid); } catch (e) { row = null; }
-        if (!row) return new Response('', { status: 404 });
+        if (!row) {
+          // أحدث الإضافات بتعيش في خريطة recent (مش في D1)، وكانت بترجع 404
+          // فالكارت يطلع من غير غلاف خالص. بنرسم غلاف من عنوانها.
+          const rec = bid >= NEW_BASE ? recentById(bid) : null;
+          if (rec) {
+            const res2 = bookCover({ id: bid, title: rec.title || rec.file_name || '', author: rec.author || '', ext: rec.ext || '' });
+            try { ctx.waitUntil(caches.default.put(ckBook, res2.clone())); } catch (e) {}
+            return res2;
+          }
+          return new Response('', { status: 404 });
+        }
         const res = bookCover(row);
         try { ctx.waitUntil(caches.default.put(ckBook, res.clone())); } catch (e) {}
         return res;
