@@ -778,7 +778,14 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
       stopPos = k + 1;
       let chunk = snapChunkCache.get(String(ci));
       if (!chunk) chunk = await snapChunk(ci).catch(() => null);
-      const r = chunk && chunk[g % 500];
+      if (!chunk) {
+        // فشل مؤقت في تحميل الشريحة: بنوقف الصفحة هنا بدل ما نتخطى الصف بصمت.
+        // التخطي الصامت كان بيخلي stopPos مايتقدمش فالصفحة الجاية ترجع لنفس
+        // النافذة (تكرار) أو تفقد صفوف.
+        spent = true;
+        break;
+      }
+      const r = chunk[g % 500];
       if (!r) continue;
       if (!extFilterOk(r[4], ext, includeAudio)) continue;
       const row = snapRowFile(r);
@@ -3465,6 +3472,9 @@ async function upsertFile(env, f) {
     f.size_bytes || 0, f.channel || '', f.message_id || 0, f.link || '', f.file_id || '',
     f.delivery || 'link'
   ).run();
+  // محاسبة ميزانية الكتابة: كانت بتتحسب في تسجيل البحث بس، فمسارات الإدخال
+  // كانت بتستهلك الحد اليومي من غير ما نحس.
+  try { await addWriteUsage(env, 1); } catch (e) {}
   return r;
 }
 
@@ -3907,7 +3917,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v86|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v87|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
