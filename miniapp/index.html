@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
-const APP_VERSION = 'v20261228h';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228j';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -545,24 +545,41 @@ function cardHtml(f) {
   </div>`;
 }
 
-window.download = function(id, direct) {
+// تنزيل جوه الميني آب: لينك موقّع من السيرفر + tg.downloadFile،
+// فالمستخدم بيفضل في التطبيق والملف بينزل على جهازه من غير ما يفتح المحادثة.
+window.tryDirectDownload = async function(id, kind, bookId) {
+  try {
+    const body = kind === 'audio' ? { kind: 'audio', file_id: id, book_id: bookId || 0 } : { file_id: id };
+    const r = await api('/api/dl', { method: 'POST', data: body, timeout: 30000 });
+    if (!r || !r.url) return false;
+    const full = /^https?:/.test(r.url) ? r.url : (API + r.url);
+    const nm = r.name || ((kind === 'audio' ? 'audio-' : 'book-') + id);
+    if (tg && tg.downloadFile) {
+      try { tg.downloadFile({ url: full, file_name: nm }); toast('بننزّل الملف على جهازك…'); return true; } catch (e) {}
+    }
+    try { window.open(full, '_blank'); toast('بننزّل الملف…'); return true; } catch (e) {}
+    return false;
+  } catch (e) { return false; }
+};
+
+window.download = async function(id, direct) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
-  // كل تحميل بيروح للبوت يبعت الملف نفسه جوه المحادثة.
-  // ممنوع أي deep link أو tg.openLink هنا: ده اللي كان بيفتح Telegram X ويطلع
-  // المستخدم بره الميني آب بدل ما الملف يوصل.
   // ضغطة واحدة = طلب واحد: الضغط المتكرر كان بيبعت الملف مرتين.
   const busyKey = 'book:' + id;
   window.__dlBusy = window.__dlBusy || {};
   if (window.__dlBusy[busyKey]) return;
   window.__dlBusy[busyKey] = true;
-  toast('بنبعت الملف للمحادثة…');
-  api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 })
-    .then(r => {
-      if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
-      else { toast('وصل الملف في المحادثة مع البوت 📤'); saveHistory(id, f, 'book'); }
-    })
-    .catch(() => toast('تعذّر الإرسال، جرّب تاني.'))
-    .then(() => { delete window.__dlBusy[busyKey]; });
+  try {
+    // الأول: تنزيل مباشر جوه التطبيق. لو الملف مش متاح للتنزيل المباشر
+    // (أكبر من حد البوت أو مالوش file_id) بنرجع لإرساله في المحادثة.
+    if (await window.tryDirectDownload(id, 'book')) { saveHistory(id, f, 'book'); return; }
+    toast('بنبعت الملف للمحادثة…');
+    const r = await api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 });
+    if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
+    else { toast('الملف اتبعت في محادثة البوت 📤 — تقدر تفتحها من الزرار تحت.'); saveHistory(id, f, 'book'); }
+  } catch (e) {
+    toast('تعذّر التنزيل، جرّب تاني.');
+  } finally { delete window.__dlBusy[busyKey]; }
 };
 
 window.shareAudioBook = async function(id, fileId) {
@@ -582,6 +599,11 @@ window.shareAudioBook = async function(id, fileId) {
   // تليجرام بيسمح في start param بحروف وأرقام و _ - بس (مفيش نقطتين)،
   // فالفاصل بين الكتاب والملف بيبقى _
   const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=adl_' + (fid ? (id + '_' + fid) : id);
+  // مشاركة من جوه التطبيق: شيت تليجرام بيتفتح فوق الميني آب
+  try {
+    const p = await api('/api/share-prep', { method: 'POST', data: { kind: 'audio', book_id: id, part_id: fid || 0, title: title }, timeout: 20000 });
+    if (p && p.id && tg && tg.shareMessage) { try { tg.shareMessage(p.id); return; } catch (e) {} }
+  } catch (e) {}
   // داخل تليجرام ويب navigator.share بيرجع بلا نتيجة أحيانًا: ننسخ الأول
   // ونقول للمستخدم، وبعدها نجرّب شيت المشاركة لو موجود.
   let copied = false;
@@ -595,6 +617,11 @@ window.shareBook = async function(id) {
   const title = (f && f.title) || 'كتاب من المكتبة الإسلامية الشاملة';
   const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=book_' + id;
   const text = title + '\n' + url;
+  // شيت المشاركة الأصلي بيتفتح فوق التطبيق، فالمستخدم مبيخرجش للمحادثة
+  try {
+    const p = await api('/api/share-prep', { method: 'POST', data: { kind: 'book', file_id: id, title: title }, timeout: 20000 });
+    if (p && p.id && tg && tg.shareMessage) { try { tg.shareMessage(p.id); return; } catch (e) {} }
+  } catch (e) {}
   if (navigator.share) {
     try { await navigator.share({ title: title, text: text, url: url }); return; }
     catch (e) { if (e && (e.name === 'AbortError' || e.name === 'NotAllowedError')) return; }
@@ -1022,6 +1049,12 @@ window.audioDownload = async function(id, fobj) {
   if (frow0 && Number(frow0.size_bytes || 0) > 50 * 1024 * 1024 && frow0.link) {
     toast('الملف أكبر من حد تليجرام للبوت (٥٠ ميجا) — بنفتحلك الرابط المباشر');
     try { window.open(frow0.link, '_blank'); } catch (e) {}
+    delete window.__dlBusy[busyKey];
+    return;
+  }
+  if (await window.tryDirectDownload(id, 'audio', (bk0 && bk0.id) || 0)) {
+    const frowD = state.audioBook && (state.audioBook.files || []).find(f => f.id === id);
+    saveHistory(id, { title: (frowD && (frowD.title || frowD.file_name)) || ('ملف صوتي #' + id) }, 'audio');
     delete window.__dlBusy[busyKey];
     return;
   }

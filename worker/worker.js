@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228h';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228j';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2197,6 +2197,14 @@ async function handleUpdate(env, update, ctx2) {
 
     // Channel post in a channel where the bot is admin: index with file_id
     if (update.channel_post) {
+      // قناة تخزين الكتب: البوت أدمن فيها، فأي نسخة بتوصلها بتيجي معاها
+      // channel_post فيه file_id البوت نفسه. بنسجّله بمفتاح خاص بالرسالة
+      // عشان التنزيل المباشر جوه الميني آب يلاقيه.
+      if (String(msg.chat.id) === String(BOOKS_STORE_CHAT)) {
+        const docH = msg.document || msg.audio || msg.video;
+        const fidH = docH ? String(docH.file_id || '') : '';
+        if (fidH) { try { await env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind('bfid:' + msg.message_id, fidH).run(); } catch (e) {} }
+      }
       // Our audiobooks storage channel: the bot is an admin there, so every
       // forwarded file reaches it as a channel_post with a file_id the bot can
       // re-send later. Record it and keep it out of the library index.
@@ -3329,6 +3337,103 @@ function dbDown() {
   return json({ error: 'db_unavailable', message: ADMIN_DB_NOTICE }, 503);
 }
 
+
+// ---- تنزيل مباشر جوه الميني آب (من غير ما يفتح المحادثة) ----
+// لينك موقّع قصير العمر، والملف بيتسحب من تليجرام نفسه ويتقدّم للمتصفح.
+async function hmacSign(env, msg) {
+  const secret = String(env.INGEST_SECRET || env.BOT_TOKEN || 'x');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function chatOfHandle(ch) {
+  const v = String(ch || '');
+  if (!v) return '';
+  if (v.startsWith('-')) return v;
+  if (/^\d+$/.test(v)) return '-100' + v;
+  return '@' + v;
+}
+
+// الملفات في القنوات معندهاش file_id عند البوت، وgetFile بيقبل file_id بس.
+// فبناخد نسخة مؤقتة في قناة التخزين (البوت أدمن فيها وبيستقبل channel_post
+// بتحمل الـfile_id)، نقرا الـfile_id، نمسح النسخة فورًا، ونسجّله عشان
+// التنزيل المباشر يبقى فوري بعد كده.
+const FID_CACHE = new Map();   // key -> { fid, at }
+async function harvestViaStore(env, row, kind) {
+  const from = chatOfHandle(row.ch || row.channel);
+  const mid = Number(row.msg || row.message_id || row.store_msg || 0);
+  if (!from || !mid) return '';
+  let cr = null;
+  try { cr = await tg(env, 'copyMessage', { chat_id: BOOKS_STORE_CHAT, from_chat_id: from, message_id: mid }); } catch (e) { cr = null; }
+  if (!cr || !cr.ok) return '';
+  const smid = Number(cr.result && cr.result.message_id) || 0;
+  let fid = '';
+  for (let i = 0; i < 8 && smid; i++) {
+    await new Promise(r => setTimeout(r, i === 0 ? 450 : 350));
+    try {
+      const q = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('bfid:' + smid).first();
+      if (q && q.value) { fid = String(q.value); break; }
+    } catch (e) { snapNote(); }
+  }
+  if (smid) {
+    try { await tg(env, 'deleteMessage', { chat_id: BOOKS_STORE_CHAT, message_id: smid }); } catch (e) {}
+    try { await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind('bfid:' + smid).run(); } catch (e) {}
+    // النسخة المؤقتة بتتفهرس كصف في المكتبة؛ بنشيله عشان ميبقاش نسخة مكررة.
+    try { await env.DB.prepare("DELETE FROM files WHERE message_id = ? AND (channel = '' OR channel = '-1006015972238' OR channel = '6015972238')").bind(smid).run(); } catch (e) {}
+  }
+  if (fid) {
+    try {
+      if (kind === 'audio') await env.DB.prepare('UPDATE audio_files SET file_id = ? WHERE id = ? AND book_id = ?').bind(fid, Number(row.id), Number(row.book_id)).run();
+      else await env.DB.prepare('UPDATE files SET file_id = ? WHERE id = ?').bind(fid, Number(row.id)).run();
+    } catch (e) { snapNote(); }
+  }
+  return fid;
+}
+
+async function handleFileStream(env, request) {
+  const url = new URL(request.url);
+  const key = url.pathname.slice(3).replace(/[^A-Za-z0-9_]/g, '');
+  const exp = parseInt(url.searchParams.get('e') || '0', 10);
+  const uid = parseInt(url.searchParams.get('u') || '0', 10);
+  const sig = url.searchParams.get('s') || '';
+  if (!key || !exp) return new Response('bad request', { status: 400 });
+  if (exp < Math.floor(Date.now() / 1000)) return new Response('expired', { status: 403 });
+  if (!secretEq(sig, await hmacSign(env, key + ':' + uid + ':' + exp))) return new Response('forbidden', { status: 403 });
+  let row = null;
+  if (key[0] === 'b') {
+    const fid = parseInt(key.slice(1), 10);
+    row = fid >= NEW_BASE ? recentById(fid) : null;
+    if (!row && fid) { try { row = await getFileById(env, fid); } catch (e) { row = null; } }
+  } else if (key[0] === 'a') {
+    const mm = key.slice(1).match(/^(\d+)_(\d+)$/);
+    if (mm) { try { row = await audioFileInBook(env, mm[1], mm[2]); } catch (e) { row = null; } }
+  }
+  if (!row) return new Response('not found', { status: 404 });
+  let fkey = row.file_id;
+  if (!fkey) {
+    const hit = FID_CACHE.get(key);
+    if (hit && Date.now() - hit.at < 12 * 3600 * 1000) fkey = hit.fid;
+  }
+  if (!fkey) return new Response('no_file', { status: 409 });
+  const gf = await tg(env, 'getFile', { file_id: fkey });
+  if (!gf || !gf.ok || !gf.result || !gf.result.file_path) return new Response('unavailable', { status: 502 });
+  const base = env.TG_API_BASE || 'https://api.telegram.org';
+  const up = await fetch(`${base}/file/bot${env.BOT_TOKEN}/${gf.result.file_path}`);
+  if (!up.ok) return new Response('gone', { status: 502 });
+  const ext = String(row.ext || (key[0] === 'a' ? 'mp3' : 'pdf')).toLowerCase();
+  let name = String(row.file_name || row.title || ('file-' + key)).replace(/[\\/\r\n"]/g, ' ').trim().slice(0, 120);
+  if (!/\.[A-Za-z0-9]{1,5}$/.test(name)) name += '.' + ext;
+  const headers = {
+    'content-type': up.headers.get('content-type') || 'application/octet-stream',
+    'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name),
+    'cache-control': 'private, max-age=600',
+  };
+  const len = up.headers.get('content-length');
+  if (len) headers['content-length'] = len;
+  return new Response(up.body, { status: 200, headers });
+}
+
 async function handleApi(env, request, path, ctx2) {
   const url = new URL(request.url);
   const settings = await getSettings(env);
@@ -3581,6 +3686,84 @@ async function handleApi(env, request, path, ctx2) {
       const r = await deliverFile(env, settings, user.id, row);
       return json({ ok: Boolean(r && r.ok) });
     } catch (e) { snapNote(); return json({ ok: false }); }
+  }
+
+  // طلب تنزيل جوه الميني آب: بيرجع لينك موقّع، والمستخدم مبيخرجش من التطبيق.
+  if (path === '/api/dl' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const user = await apiUser(env, request, body);
+    if (!user) return json({ error: 'unauthorized' }, 401);
+    const kind = String(body.kind || 'book');
+    const fid = parseInt(body.file_id, 10);
+    const bid = parseInt(body.book_id, 10);
+    if (!fid) return json({ error: 'bad file_id' }, 400);
+    if (await bumpCounter('dl', user.id, 60)) {
+      return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
+    }
+    let row = null, key = '';
+    if (kind === 'audio') {
+      if (!bid) return json({ error: 'bad book_id' }, 400);
+      try { row = await audioFileInBook(env, bid, fid); } catch (e) { row = null; }
+      key = 'a' + bid + '_' + fid;
+    } else {
+      row = fid >= NEW_BASE ? recentById(fid) : null;
+      if (!row) { try { row = await getFileById(env, fid); } catch (e) { row = null; } }
+      key = 'b' + fid;
+    }
+    if (!row) return json({ error: 'not_found' }, 404);
+    const size = Number(row.size_bytes || 0);
+    if (size > 20 * 1024 * 1024) return json({ error: 'too_big', size, message: 'الملف أكبر من ٢٠ ميجا — هيتبعت في المحادثة.' });
+    const exp = Math.floor(Date.now() / 1000) + 900;
+    const sig = await hmacSign(env, key + ':' + user.id + ':' + exp);
+    const ext = String(row.ext || (kind === 'audio' ? 'mp3' : 'pdf')).toLowerCase();
+    let name = String(row.file_name || row.title || ('file-' + key)).replace(/[\\/\r\n"]/g, ' ').trim().slice(0, 120);
+    if (!/\.[A-Za-z0-9]{1,5}$/.test(name)) name += '.' + ext;
+    return json({ url: '/f/' + key + '?u=' + user.id + '&e=' + exp + '&s=' + sig, name, size });
+  }
+
+  // مشاركة من جوه الميني آب: رسالة جاهزة بتفتح شيت المشاركة فوق التطبيق.
+  if (path === '/api/share-prep' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const user = await apiUser(env, request, body);
+    if (!user) return json({ error: 'unauthorized' }, 401);
+    const kind = String(body.kind || 'book');
+    const id = parseInt(body.file_id || body.book_id, 10);
+    if (!id) return json({ error: 'bad id' }, 400);
+    const fileId = parseInt(body.part_id || 0, 10);
+    let title = String(body.title || '').slice(0, 90);
+    if (!title) {
+      try {
+        if (kind === 'audio') {
+          const b = extraBook(id) || (await kvAudioBook(env, id));
+          title = (b && b.title) || 'كتاب صوتي';
+        } else {
+          const f = await getFileById(env, id);
+          title = (f && (f.title || f.file_name)) || 'كتاب';
+        }
+      } catch (e) { title = 'من المكتبة الإسلامية'; }
+    }
+    const param = kind === 'audio'
+      ? 'adl_' + (fileId ? id + '_' + fileId : id)
+      : 'book_' + id;
+    const link = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=' + param;
+    const text = (kind === 'audio' ? '🎧 ' : '📕 ') + title + '\n\nمن المكتبة الإسلامية الشاملة 📚';
+    const r = await tg(env, 'savePreparedInlineMessage', {
+      user_id: user.id,
+      result: {
+        type: 'article',
+        id: kind + '_' + id + '_' + (fileId || 0),
+        title: title.slice(0, 60),
+        description: 'المكتبة الإسلامية الشاملة',
+        input_message_content: { message_text: text },
+        reply_markup: { inline_keyboard: [[{ text: kind === 'audio' ? '🎧 افتح الكتاب الصوتي' : '📥 افتح الكتاب', url: link }]] },
+      },
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+      allow_bot_chats: true,
+    });
+    if (r && r.ok && r.result && r.result.id) return json({ id: r.result.id, expires: r.result.expiration_date });
+    return json({ error: 'prep_failed', message: (r && r.description) || 'تعذّرت المشاركة، جرّب تاني.' });
   }
 
   if (path === '/api/me') {
@@ -4680,6 +4863,37 @@ async function handleIngest(env, request) {
   // The next source messages that still have no stored copy, in source order:
   // the forwarder asks for a page, forwards it, reports back, asks again. A
   // restart therefore resumes exactly where it stopped.
+  if (request.method === 'GET' && url.pathname === '/ingest/fid') {
+    const smid = Number(url.searchParams.get('smid') || 0);
+    const fid = Number(url.searchParams.get('id') || 0);
+    const out = {};
+    if (smid) { try { out.store = await env.DB.prepare('SELECT * FROM audio_store WHERE store_msg = ?').bind(smid).first(); } catch (e) { out.storeErr = String(e).slice(0, 80); } }
+    if (fid) { try { out.file = await env.DB.prepare('SELECT id, file_id, size_bytes, file_name FROM files WHERE id = ?').bind(fid).first(); } catch (e) { out.fileErr = String(e).slice(0, 80); } }
+    if (url.searchParams.get('pick')) {
+      try {
+        out.pick = await env.DB.prepare("SELECT id, file_id, size_bytes, file_name FROM files WHERE file_id <> '' AND size_bytes > 100000 AND size_bytes < 15000000 LIMIT 1").first();
+        out.audio = await env.DB.prepare("SELECT COUNT(*) AS c FROM audio_files").first();
+        out.audioWith = await env.DB.prepare("SELECT COUNT(*) AS c FROM audio_files WHERE file_id <> ''").first();
+        out.audioPick = await env.DB.prepare("SELECT id, book_id, file_id, size_bytes FROM audio_files WHERE file_id <> '' AND size_bytes < 15000000 LIMIT 1").first();
+      } catch (e) { out.pickErr = String(e).slice(0, 100); }
+    }
+    const uq = Number(url.searchParams.get('usr') || 0);
+    if (uq) { try { out.user = await env.DB.prepare('SELECT user_id, first_name, last_seen FROM users WHERE user_id = ?').bind(uq).first(); } catch (e) { out.userErr = String(e).slice(0, 80); } }
+    const skey = url.searchParams.get('skey');
+    if (skey) { try { out.setting = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(skey).first(); } catch (e) { out.settingErr = String(e).slice(0, 80); } }
+    return json(out);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/ingest/dl-stats') {
+    if (url.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+    try {
+      const a = await env.DB.prepare("SELECT COUNT(*) AS c FROM files").first();
+      const b = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> ''").first();
+      const c2 = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> '' AND size_bytes > 0 AND size_bytes <= 20971520").first();
+      return json({ files: a.c, with_file_id: b.c, streamable: c2.c });
+    } catch (e) { return json({ error: String(e).slice(0, 120) }, 500); }
+  }
+
   if (request.method === 'GET' && url.pathname === '/ingest/audio/resolve') {
     const bId = parseInt(url.searchParams.get('book') || '0', 10);
     const fId = parseInt(url.searchParams.get('file') || '0', 10);
@@ -5251,6 +5465,9 @@ async function handleFetch(request, env, ctx) {
     }
 
     if (path.startsWith('/ingest')) return handleIngest(env, request);
+
+
+    if (path.startsWith('/f/')) return handleFileStream(env, request);
 
     if (path.startsWith('/api/')) return handleApi(env, request, path, ctx);
 
