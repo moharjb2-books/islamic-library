@@ -2610,7 +2610,7 @@ async function handleUpdate(env, update, ctx2) {
     }
 
     // حذف كتاب من الكتالوج برقمه: يعرض الاسم والقناة ويطلب تأكيد قبل الحذف
-    const delM = text.match(/^\/(?:del|delete|حذف)\s+(\d{1,9})$/);
+    const delM = text.match(/^\/(?:del|delete|حذف)\s+(\d{1,9})(\s+(?:yes|confirm|تأكيد|تاكيد))?$/);
     if (delM) {
       if (!(await isAdmin(env, settings, from.id))) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: 'الحذف للمشرف فقط.' });
@@ -2621,6 +2621,25 @@ async function handleUpdate(env, update, ctx2) {
       try { row = await getFileById(env, did); } catch (e) { row = null; }
       if (!row) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب بالرقم ده في الكتالوج.' });
+        return;
+      }
+      if (delM[2]) {
+        // حذف مؤكد بأمر نصي (للتجربة أو لو الأزرار مش متاحة)
+        let okD = false;
+        try {
+          await ensureDeletedTable(env);
+          await env.DB.prepare('INSERT OR REPLACE INTO deleted_books(id, title, channel, by_user, at) VALUES(?,?,?,?,?)')
+            .bind(did, String(row.title || ''), String(row.channel || ''), from.id, Math.floor(Date.now() / 1000)).run();
+          await env.DB.prepare('DELETE FROM files WHERE id = ?').bind(did).run();
+          okD = true;
+        } catch (e) { okD = false; }
+        delIdsCache = { at: 0, set: new Set() };
+        await tg(env, 'sendMessage', {
+          chat_id: chatId,
+          text: okD
+            ? '🗑 اتحذف من الكتالوج: ' + String(row.title || did).slice(0, 100) + '\n(رسالته في القناة زي ما هي، والسجل محفوظ)'
+            : '⚠️ مقدرتش أمسحه دلوقتي.',
+        });
         return;
       }
       await tg(env, 'sendMessage', {
