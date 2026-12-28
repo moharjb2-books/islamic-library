@@ -3554,9 +3554,20 @@ async function handleApi(env, request, path, ctx2) {
     try {
       // The panel's own counter, called the same way the panel calls it, so the
       // public number and the admin number can never disagree again.
-      let files = 0;
-      try { files = Number(await withTimeout(d1FilesCount(env), 3000)) || 0; } catch (e) { files = 0; }
-      if (!files) { d1FilesCache = { at: 0, c: null }; files = Number(await d1FilesCount(env)) || 0; }
+      // The snapshot meta answers from two different Pages builds depending on
+      // which one the edge serves, and one of them is a partial (D1-sized) copy.
+      // Take the largest catalog it reports, then add the books bundled here.
+      let base = 0;
+      for (let i = 0; i < 3; i++) {
+        try {
+          if (i) snapMetaCache = { at: 0, meta: null };
+          const m = await snapMeta();
+          base = Math.max(base, Number(m && m.files) || 0);
+        } catch (e) {}
+        if (base >= 100000) break;
+      }
+      const bundled = Array.isArray(RECENT_FILES) ? RECENT_FILES.length : 0;
+      const files = base + bundled;
       let channels = 0;
       try {
         const ch = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
