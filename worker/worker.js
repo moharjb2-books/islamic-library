@@ -206,6 +206,9 @@ async function migrate(env) {
       for (const stmt of SCHEMA) await env.DB.prepare(stmt).run();
       try { await env.DB.prepare('ALTER TABLE users ADD COLUMN blocked INTEGER DEFAULT 0').run(); } catch (e) {}
       try { await env.DB.prepare("ALTER TABLE files ADD COLUMN file_name TEXT DEFAULT ''").run(); } catch (e) {}
+      // Covers move out of Durable Object storage: the row keeps the Telegram
+      // photo's file_id only (free and unlimited), the bytes stay on Telegram.
+      try { await env.DB.prepare("ALTER TABLE files ADD COLUMN cover_file_id TEXT DEFAULT ''").run(); } catch (e) {}
       try { await env.DB.prepare('ALTER TABLE channels ADD COLUMN backfill_cursor INTEGER DEFAULT 0').run(); } catch (e) {}
       try { await env.DB.prepare("CREATE TABLE IF NOT EXISTS export_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, channel TEXT NOT NULL, status TEXT DEFAULT 'pending', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')), done_at TEXT DEFAULT '')").run(); } catch (e) {}
     })(), 4000);
@@ -4724,26 +4727,14 @@ async function coverGet(env, id) {
 
 // يحفظ صورة الأدمن غلافًا لكتاب: ينزّلها من تليجرام ويحطها في مخزن الأغلفة.
 async function coverStoreFromPhoto(env, fileId, id) {
+  // The photo is already on Telegram: keep only its file_id. No bytes are
+  // copied anywhere, so this works even when the cover store is full.
   try {
     if (!fileId || !id) return false;
     const g = await tg(env, 'getFile', { file_id: fileId });
-    const fp = g && g.result && g.result.file_path;
-    if (!fp) return false;
-    const r = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + fp);
-    if (!r.ok) return false;
-    const buf = new Uint8Array(await r.arrayBuffer());
-    if (!buf.byteLength || buf.byteLength > 4 * 1024 * 1024) return false;
-    let bin = '';
-    const CH = 0x8000;
-    for (let k = 0; k < buf.length; k += CH) bin += String.fromCharCode.apply(null, buf.subarray(k, k + CH));
-    const stub = await coverDo(env);
-    if (!stub) return false;
-    const res = await stub.fetch('https://fav/cover-put', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id, b64: btoa(bin), kind: 'photo' }),
-    });
-    return !!(res && res.ok);
+    if (!g || !g.ok || !g.result || !g.result.file_path) return false;
+    const r = await env.DB.prepare('UPDATE files SET cover_file_id = ? WHERE id = ?').bind(String(fileId), Number(id)).run();
+    return !!(r && r.success !== false);
   } catch (e) { return false; }
 }
 
@@ -5437,7 +5428,33 @@ async function coverServe(env, ctx, bid) {
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
       // A real cover collected from the book itself (first page) or from the
       // source post's photo wins over anything generated.
-      const stored = await coverGet(env, bid);
+      // Telegram-stored cover first: free, unlimited, and independent of the
+      // Durable Object space that kept running out.
+      try {
+        const ck = new Request('https://tgcover.internal/' + bid);
+        try { const hit = await caches.default.match(ck); if (hit) return hit; } catch (e) {}
+        const fr = await env.DB.prepare("SELECT cover_file_id FROM files WHERE id = ? AND cover_file_id != ''").bind(bid).first();
+        const fid = fr && fr.cover_file_id;
+        if (fid) {
+          const gf = await tg(env, 'getFile', { file_id: fid });
+          const fp = gf && gf.result && gf.result.file_path;
+          if (fp) {
+            const up = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + fp);
+            if (up.ok) {
+              const res = new Response(up.body, {
+                headers: {
+                  'content-type': 'image/jpeg',
+                  'cache-control': 'public, max-age=604800, immutable',
+                  'x-robots-tag': 'noindex',
+                },
+              });
+              try { ctx.waitUntil(caches.default.put(ck, res.clone())); } catch (e) {}
+              return res;
+            }
+          }
+        }
+      } catch (e) {}
+      const stored = await coverGet(env, bid).catch(() => null);
       if (stored) return stored;
       let b = await kvAudioMeta(env, bid);
       if (!b && !(await kvAudioIndex(env))) {
@@ -5679,10 +5696,30 @@ async function handleFetch(request, env, ctx) {
         return new Response(r.body, { headers: { 'content-type': 'application/json' } });
       }
       const body0 = await request.json().catch(() => ({}));
-      const stub = await coverDo(env);
-      if (!stub) return json({ ok: false }, 500);
-      const r = await stub.fetch('https://fav/cover-put', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: body0.id, b64: body0.b64, kind: body0.kind }) });
-      return new Response(r.body, { headers: { 'content-type': 'application/json' } });
+      const cid = Number(body0.id) || 0;
+      if (!cid) return json({ ok: false, error: 'bad_id' }, 400);
+      let fid = String(body0.file_id || '');
+      // No file_id? Put the JPEG on Telegram once and keep only its id.
+      if (!fid && body0.b64) {
+        try {
+          const bytes = Uint8Array.from(atob(String(body0.b64)), ch => ch.charCodeAt(0));
+          if (!bytes.byteLength || bytes.byteLength > 4 * 1024 * 1024) return json({ ok: false, error: 'bad_size' }, 400);
+          const fd = new FormData();
+          fd.append('chat_id', String(env.COVER_CHAT || BOOKS_STORE_CHAT));
+          fd.append('disable_notification', 'true');
+          fd.append('photo', new Blob([bytes], { type: 'image/jpeg' }), 'cover-' + cid + '.jpg');
+          const up = await fetch('https://api.telegram.org/bot' + env.BOT_TOKEN + '/sendPhoto', { method: 'POST', body: fd });
+          const uj = await up.json().catch(() => null);
+          const ph = uj && uj.ok && uj.result && Array.isArray(uj.result.photo) ? uj.result.photo[uj.result.photo.length - 1] : null;
+          fid = (ph && ph.file_id) || '';
+        } catch (e) { fid = ''; }
+      }
+      if (!fid) return json({ ok: false, error: 'no_file_id' }, 500);
+      try {
+        await env.DB.prepare('UPDATE files SET cover_file_id = ? WHERE id = ?').bind(fid, cid).run();
+      } catch (e) { return json({ ok: false, error: 'db' }, 500);
+      }
+      return json({ ok: true, id: cid, file_id: fid });
     }
 
     if (path === '/ingest/coverdel') {
