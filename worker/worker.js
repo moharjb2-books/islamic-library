@@ -5275,7 +5275,7 @@ async function mirroredFileId(id) {
   try { const m = await filesJsonMap(); return String((m && m[String(id)]) || ''); } catch (e) { return ''; }
 }
 async function coverJsonMap() {
-  if (coverJsonCache.map && Date.now() - coverJsonCache.at < 600000) return coverJsonCache.map;
+  if (coverJsonCache.map && Date.now() - coverJsonCache.at < 60000) return coverJsonCache.map;
   try {
     const j = await snapGet('/covers.json');
     coverJsonCache = { at: Date.now(), map: (j && typeof j === 'object') ? j : {} };
@@ -5283,7 +5283,14 @@ async function coverJsonMap() {
   return coverJsonCache.map;
 }
 async function coverTgGet(env, id) {
-  // الملف الثابت الأول، وبعده D1 (لو موجود).
+  // المخزن الحي (KV) الأول: أي غلاف جديد يشتغل فورًا من غير ديبلوي.
+  try {
+    if (env.AUDIO_KV) {
+      const kv = await env.AUDIO_KV.get('cover:' + Number(id));
+      if (kv) return String(kv);
+    }
+  } catch (e) {}
+  // بعدها الملف الثابت، وبعده D1 (لو موجود).
   try {
     const m = await coverJsonMap();
     const v = m && m[String(id)];
@@ -6112,7 +6119,7 @@ async function coverServe(env, ctx, bid) {
               const res = new Response(up.body, {
                 headers: {
                   'content-type': 'image/jpeg',
-                  'cache-control': 'public, max-age=604800, immutable',
+                  'cache-control': 'public, max-age=60',
                   'x-robots-tag': 'noindex',
                 },
               });
