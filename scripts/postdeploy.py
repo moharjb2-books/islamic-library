@@ -85,7 +85,10 @@ async def telegram_checks():
         try:
             for _ in range(3):
                 msgs = await c.get_messages(BOT, limit=12)
-                ids = [x.id for x in msgs if (x.out and x.id in sent) or (not x.out and any(x.id > i for i in sent))]
+                # بنمسح بس الرسايل الصادرة اللي إحنا بعتناها في الفحص.
+                # الشرط القديم كان بيمسح أي رسالة واردة أحدث — يعني ممكن يمسح
+                # رسايل مستخدمين حقيقيين دخلت في نفس اللحظة.
+                ids = [x.id for x in msgs if x.out and x.id in sent]
                 if ids: await c.delete_messages(BOT, ids)
                 await asyncio.sleep(0.5)
         except Exception as e:
