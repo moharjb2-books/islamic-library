@@ -2539,7 +2539,11 @@ async function handleUpdate(env, update, ctx2) {
       // Admin claim: /start admin_<code>
       // Admin claim: /start admin_<code>. Refuse when no code is configured:
       // otherwise the literal word "undefined" would grant admin to anyone.
-      if (env.ADMIN_SETUP_CODE && secretEq(param, 'admin_' + env.ADMIN_SETUP_CODE)) {
+      let setupUsed = false;
+      try { const u = await env.DB.prepare("SELECT value FROM settings WHERE key = 'admin_setup_used'").first(); setupUsed = !!(u && u.value); } catch (e) {}
+      if (env.ADMIN_SETUP_CODE && !setupUsed && secretEq(param, 'admin_' + env.ADMIN_SETUP_CODE)) {
+        // كود الإعداد بيتحرق بعد أول استخدام: لو اتسرب مرة مايفتحش الباب تاني.
+        try { await setSetting(env, 'admin_setup_used', '1'); } catch (e) {}
         await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE user_id = ?').bind(from.id).run();
         const ids = (settings.admin_ids || '').split(',').map(x => x.trim()).filter(Boolean);
         if (!ids.includes(String(from.id))) {
@@ -3865,7 +3869,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v73|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v74|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4628,6 +4632,14 @@ async function handleApi(env, request, path, ctx2) {
       try {
         await env.DB.prepare('UPDATE users SET is_admin = ? WHERE user_id = ?')
           .bind(body.action === 'remove' ? 0 : 1, target.user_id).run();
+        // الإزالة لازم تشيله من admin_ids كمان: isAdmin بيقرا القائمة دي، فمن
+        // غير كده المشرف المشيل بيفضل مشرف.
+        const ids = (settings.admin_ids || '').split(',').map(x => x.trim()).filter(Boolean);
+        const sid = String(target.user_id);
+        const nextIds = body.action === 'remove' ? ids.filter(x => x !== sid) : (ids.includes(sid) ? ids : ids.concat(sid));
+        if (nextIds.join(',') !== ids.join(',')) {
+          try { await setSetting(env, 'admin_ids', nextIds.join(',')); } catch (e2) { snapNote(); }
+        }
         return json({ ok: true, user_id: target.user_id });
       } catch (e) { snapNote(); return dbDown(); }
     }
