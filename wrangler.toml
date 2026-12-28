@@ -21,7 +21,6 @@ STORE_CHANNEL = "zad_audiobooks"
 MINIAPP_URL = "https://moharjb2-books.github.io/islamic-library/miniapp/"
 # Read-only deep health key for the monitor (GET /health/deep?key=...)
 # تم تدويره 2026-12-28. الأفضل يتحول لـsecret من لوحة Cloudflare.
-MONITOR_KEY = "7b84fdf5c5ea980232b021f6f3a52769"
 # Last row id folded into the static snapshot (snapshot/meta.json build).
 # Search merges D1 rows above this id on page 0 so post-build uploads show up.
 SNAP_MAX_ID = "110868"

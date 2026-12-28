@@ -775,8 +775,12 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
   const pageRows = sortedAll.slice(offset, offset + limit);
   if (pageRows.length) {
     // المؤشر الجديد = آخر id ظهر في الصفحة
-    if (offset + limit < sortedAll.length) next = Number(pageRows[pageRows.length - 1].id) || null;
-    else if (more) next = Number(pageRows[pageRows.length - 1].id) || null;
+    // المؤشر = أصغر id ظهر في الصفحة، مش آخر عنصر بعد إعادة الترتيب: الترتيب
+    // داخل الصفحة (volSort/الصلة) بيخلي آخر عنصر مش أصغر id، فالصفحة اللي بعدها
+    // كانت بترجع صفوف ظهرت خلاص.
+    let minId = null;
+    for (const r of pageRows) { const v = Number(r.id) || 0; if (v && (minId === null || v < minId)) minId = v; }
+    if (minId && (offset + limit < sortedAll.length || more)) next = minId;
   }
   const hasMore = next !== null;
   // العدّاد لازم يعبّر عن كل المطابقات مش عن الشريحة اللي اتفحصت في الصفحة دي،
@@ -3780,7 +3784,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v54|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v55|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4164,7 +4168,10 @@ async function handleApi(env, request, path, ctx2) {
 
   // Ops on the favourites store, for the owner's maintenance only.
   if (path === '/api/favdebug') {
-    if (url.searchParams.get('key') !== env.MONITOR_KEY) return json({ error: 'nope' }, 403);
+    {
+      const _fu = await apiUser(env, request).catch(() => null);
+      if (!_fu || String(_fu.id) !== String(env.OWNER_ID)) return json({ error: 'nope' }, 403);
+    }
     const op = url.searchParams.get('op') || 'load';
     const uid = url.searchParams.get('uid') || env.OWNER_ID;
     const out = await favDo(env, { op, uid: String(uid), id: Number(url.searchParams.get('id') || 0), list: [], item: null });
@@ -5946,8 +5953,9 @@ async function handleFetch(request, env, ctx) {
     // show (Telegram webhook backlog + last delivery error), real search
     // latency, and catalog/D1 counts. Read-only, key-gated.
     if (path === '/health/deep') {
-      const key = url.searchParams.get('key') || '';
-      if (!env.MONITOR_KEY || key !== env.MONITOR_KEY) return json({ error: 'unauthorized' }, 401, false);
+      // مفيش مفتاح في الملف خالص: الوصول للمالك بس عن طريق initData الموقّع.
+      const _u = await apiUser(env, request).catch(() => null);
+      if (!_u || String(_u.id) !== String(env.OWNER_ID)) return json({ error: 'unauthorized' }, 401, false);
       const out = { ok: true, at: Math.floor(Date.now() / 1000) };
       try {
         const wh = await tg(env, 'getWebhookInfo', {});
