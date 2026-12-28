@@ -4027,7 +4027,9 @@ async function handleApi(env, request, path, ctx2) {
     } catch (e) {}
     // العدّاد لازم يتحسب بعد إزالة التكرار (اللي بيحصل فوق بعد حساب العدّاد)،
     // وإلا بيعدّ صفوف مش ظاهرة للمستخدم.
-    if (counts && typeof counts === 'object') counts = { ...counts, all: Math.max(Number(counts.all) || 0, local.length) };
+    if (counts && typeof counts === 'object' && !counts.capped && counts.all != null) {
+      counts = { ...counts, all: Math.max(Number(counts.all) || 0, local.length) };
+    }
     // الصفحة اللي رجعت أقل من المطلوب لازم الـnext بتاعها يبدأ بعد آخر عنصر
     // ظهر فعلاً، مش بعد حد الصفحة — وإلا بتضيع نتائج بين الصفحتين.
     // next = off + عدد العناصر اللي رجعت فعلًا للعميل. حسابه من موضع في الفهرس
