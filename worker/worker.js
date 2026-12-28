@@ -1393,6 +1393,15 @@ async function retryPendingExports(env) {
   }
 }
 
+// مقارنة بزمن ثابت: المقارنة العادية بتخرج من أول حرف مختلف، وده بيسرّب
+// معلومات عن السر عبر فرق الزمن.
+function safeEq(a, b) {
+  const x = String(a || ''), y = String(b || '');
+  if (x.length !== y.length) return false;
+  let d = 0;
+  for (let i = 0; i < x.length; i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  return d === 0;
+}
 // ---------- Mini App initData validation ----------
 async function validateInitData(env, initData) {
   try {
@@ -1412,11 +1421,12 @@ async function validateInitData(env, initData) {
       'raw', secretBuf, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(dataCheck));
     const sig = [...new Uint8Array(sigBuf)].map(b => b.toString(16).padStart(2, '0')).join('');
-    if (sig !== hash) return null;
+    if (!safeEq(sig, hash)) return null;
     // A signed initData never expires by itself: without this an old (leaked,
     // logged or shared) string would stay a valid admin session forever.
     const authDate = parseInt(params.get('auth_date') || '0', 10) || 0;
-    if (!authDate || Math.abs(Math.floor(Date.now() / 1000) - authDate) > 86400) return null;
+    // ١٢ ساعة بدل ٢٤: الجلسة الموقّعة القديمة تموت أسرع.
+    if (!authDate || Math.abs(Math.floor(Date.now() / 1000) - authDate) > 43200) return null;
     const user = JSON.parse(params.get('user') || 'null');
     return user;
   } catch (e) { return null; }
@@ -3788,7 +3798,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v59|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v60|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4693,7 +4703,7 @@ function ingestOk(env, request) {
   const h = String(request.headers.get('authorization') || '');
   const b = h.replace(/^Bearer\s+/i, '').trim();
   const k = b || String(request.headers.get('x-ingest-key') || '').trim();
-  return !!k && k === String(env.INGEST_SECRET || '');
+  return !!k && safeEq(k, String(env.INGEST_SECRET || ''));
 }
 async function favDo(env, body) {
   const stub = favStub(env);
