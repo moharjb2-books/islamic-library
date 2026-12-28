@@ -837,8 +837,10 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // بدل ما تعرض رقم غلط.
   // الرقم بيتعرض بس لما يبقى مضمون: اتفحصت كل المطابقات. غير كده بنرجّع
   // capped بدون رقم، لأن أي رقم من نافذة جزئية بيتغير مع كل صفحة.
-  const clipped = more || stopPos < total || sortedAll.length >= POOL_MAX;
-  let allCount = clipped ? null : sortedAll.length;
+  // رقم إجمالي مضمون = بس لما الصفحة الأولى تفحص كل المطابقات من الأول للآخر.
+  const complete = firstPage && !afterId && stopPos >= total;
+  const clipped = !complete;
+  let allCount = complete ? sortedAll.length : null;
   return { items: pageRows, hasMore, next,
            counts: { all: allCount, capped: clipped, total: allCount }, fuzzy };
 }
