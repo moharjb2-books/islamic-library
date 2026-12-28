@@ -703,10 +703,24 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // Forced-channel (cr_wrr) rows form a contiguous id block. Scan that block
   // first so the owner's channel always tops the results, then the rest
   // newest-first. Without this, common words surface only the latest channel.
-  // تسلسل واحد للنتائج: نفس الترتيب في كل الصفحات (id تصاعدي، والمشي من
-  // الآخر = الأحدث أولًا). كان فيه مسار ترتيب تاني للصفحة الأولى، فموضع
-  // «الصفحة الجاية» بيتحسب على تسلسل غير اللي العميل بيكمّل عليه → ترقيم ملخبط.
-  cand = cand.slice().sort((a, b) => a - b);
+  let ordered = orRanked;  // OR ranking is already the scan order
+  try {
+    const meta = await snapMeta();
+    if (!orRanked && meta && meta.forced_lo != null && meta.forced_hi != null && cand.length > 1) {
+      let a = 0, b = cand.length;
+      while (a < b) { const m = (a + b) >> 1; if (cand[m] < meta.forced_lo) a = m + 1; else b = m; }
+      const lo = a;
+      a = lo; b = cand.length;
+      while (a < b) { const m = (a + b) >> 1; if (cand[m] <= meta.forced_hi) a = m + 1; else b = m; }
+      const hi = a - 1;
+      if (lo <= hi) {
+        ordered = [];
+        for (let i = hi; i >= lo; i--) ordered.push(cand[i]);   // forced block, newest first
+        for (let i = cand.length - 1; i > hi; i--) ordered.push(cand[i]);  // newer channels
+        for (let i = lo - 1; i >= 0; i--) ordered.push(cand[i]);           // older channels
+      }
+    }
+  } catch (e) {}
   // Deterministic result pool. The same query always walks the same candidate
   // sequence with the same fetch budget, so pages line up, no row repeats and
   // the count never depends on who searched before. The pool is deduped and
@@ -715,20 +729,15 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // sends back.
   // في وضع الـcursor محتاجين صفحة كاملة (per) بالظبط: سقف الشرائح الأعلى
   // بيمنع الصفحات الناقصة لما مطابقات الكلمة متفرقة على شرائح كتير.
-  // العدّاد لازم يبقى ثابت لنفس البحث: بنحسبه مرة واحدة على الصفحة الأولى
-  // بميزانية أوسع ونخزّنه، وباقي الصفحات بتقراه. الصفحات نفسها بتفضل
-  // بميزانية صغيرة عشان ترد بسرعة.
-  const countKey = 'cnt:' + norm(q) + '|' + (ext || '') + '|' + (includeAudio ? 1 : 0) + '|' + limit;
-  const firstPage = !afterId && rawOffset === 0;
-  const POOL_MAX = afterId ? Math.max(60, limit) : (firstPage ? 4000 : 150);
-  const CHUNK_FETCH_MAX = afterId ? 40 : (firstPage ? 120 : 16);
-  const SCAN_MAX = afterId ? 20000 : (firstPage ? 60000 : 9000);
+  const POOL_MAX = afterId ? Math.max(60, limit) : 150;
+  const CHUNK_FETCH_MAX = afterId ? 40 : 16;
+  const SCAN_MAX = afterId ? 20000 : 9000;
   const BATCH = 60;
   // مع cursor بالـid بنمشي على cand المرتّبة بالـid (مش ordered بالصلة)،
   // وإلا الفهرس اللي بنحسب عليه مختلف عن اللي بنمشي عليه.
-  const seq = null;   // دائمًا cand (مرتب تصاعديًا) — نفس التسلسل في وضع الإزاحة ووضع الـcursor
-  const total = cand.length;
-  const gAt = k => cand[total - 1 - k];
+  const seq = afterId ? null : ordered;
+  const total = seq ? seq.length : cand.length;
+  const gAt = k => (seq ? seq[k] : cand[total - 1 - k]);
   const hidden = await hiddenTable();
   const pool = [];
   let lastPos = -1;   // موضع آخر صف دخل الصفحة في قائمة المطابقات
@@ -831,18 +840,9 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   if (!more && pageRows.length < limit) next = null;
   const hasMore = next !== null;
   // العدّاد = كل المطابقات في الفهرس، مش حجم الشريحة اللي اتفحصت في الصفحة دي.
-  // العدّاد = عدد الصفوف القابلة للتسليم اللي اتفحصت فعلًا (بعد junk/التكرار/
-  // الإخفاء). العدّاد القديم كان بيعدّ المرشّحين قبل الفلترة فيخالف الكروت.
-  // لو النافذة اتقصّت (POOL_MAX/SCAN_MAX) بنقول capped فالواجهة تخفي الرقم
-  // بدل ما تعرض رقم غلط.
-  // الرقم بيتعرض بس لما يبقى مضمون: اتفحصت كل المطابقات. غير كده بنرجّع
-  // capped بدون رقم، لأن أي رقم من نافذة جزئية بيتغير مع كل صفحة.
-  // رقم إجمالي مضمون = بس لما الصفحة الأولى تفحص كل المطابقات من الأول للآخر.
-  const complete = firstPage && !afterId && stopPos >= total;
-  const clipped = !complete;
-  let allCount = complete ? sortedAll.length : null;
+  const allCount = Math.max(sortedAll.length, Array.isArray(cand) ? cand.length : 0);
   return { items: pageRows, hasMore, next,
-           counts: { all: allCount, capped: clipped, total: allCount }, fuzzy };
+           counts: { all: allCount, capped: more, total: allCount }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
