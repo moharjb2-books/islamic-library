@@ -363,7 +363,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261228c';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228d';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -1142,8 +1142,16 @@ function renderAudioBook() {
   document.getElementById('app').innerHTML = headerHtml('الكتب الصوتية', b.author || 'كتاب صوتي') + head + body + navHtml();
 }
 
+function saveView() {
+  // الميني آب لازم يفضل شغال وهو في الخلفية: لو العميل أعاد تحميل الصفحة
+  // لما نرجع للشات، بنرجّع نفس الشاشة اللي كان عليها بدل ما نبدأ من الأول.
+  try {
+    sessionStorage.setItem('view', JSON.stringify({ tab: state.tab, q: state.q || '', audioBook: state.audioBook && state.audioBook.book ? state.audioBook.book.id : 0 }));
+  } catch (e) {}
+}
 function render() {
   if (state.isAdminView) return;
+  saveView();
   const app = document.getElementById('app');
   if (state.tab === 'dl') return renderHistory();
   if (state.tab === 'audio') return state.audioBook ? renderAudioBook() : renderAudioList();
@@ -1452,6 +1460,9 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
 
 /* ================= boot ================= */
 (async function boot() {
+  // رجّع آخر شاشة كانت مفتوحة (بعد ما العميل يعيد تحميل الميني آب)
+  let restored = null;
+  try { restored = JSON.parse(sessionStorage.getItem('view') || 'null'); } catch (e) {}
   try {
     const [stats, me] = await Promise.all([api('/api/stats'), api('/api/me')]);
     // رد /api/stats ممكن يرجع {error}: مانستبدلش الحالة القديمة بيه ولا نكسر render
@@ -1464,7 +1475,16 @@ window.exitAdmin = function() { state.isAdminView = false; state.tab = 'search';
     if (state.me && state.me.is_admin) return loadAdmin();
     state.isAdminView = false;
   }
-  render();
+  if (restored && restored.audioBook) {
+    try { await openAudioBook(restored.audioBook); } catch (e) {}
+  } else if (restored && restored.tab && restored.tab !== 'search') {
+    state.tab = restored.tab;
+    if (restored.tab === 'audio') { render(); loadAudio(0); }
+    else if (restored.tab === 'dl') render();
+    else render();
+  } else {
+    render();
+  }
   loadLatest();
   api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
 })();

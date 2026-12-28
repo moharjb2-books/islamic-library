@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228c';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228d';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2598,7 +2598,7 @@ async function handleUpdate(env, update, ctx2) {
         if (rq.hasMore) akb.push([{ text: '⬇️ عرض المزيد', callback_data: 'abs:8', style: 'primary', icon_custom_emoji_id: ICON.dl }]);
         akb.push([msg.chat.type === 'private'
           ? { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }
-          : { text: '🔍 تصفية النتائج في صفحة البحث', url: `https://t.me/${env.BOT_USERNAME}?startapp`, style: 'success', icon_custom_emoji_id: ICON.search }]);
+          : { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }]);
         AUDIO_LAST.set(chatId, { q: text, at: Date.now() });
         await tg(env, 'sendMessage', {
           chat_id: chatId,
@@ -2670,7 +2670,7 @@ async function handleUpdate(env, update, ctx2) {
       // there the button deep-links to the bot's Mini App over plain t.me.
       keyboard.push([msg.chat.type === 'private'
         ? { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }
-        : { text: '🔍 تصفية النتائج في صفحة البحث', url: `https://t.me/${env.BOT_USERNAME}?startapp`, style: 'success', icon_custom_emoji_id: ICON.search }]);
+        : { text: '🔍 تصفية النتائج في صفحة البحث', web_app: { url: miniUrl(env) }, style: 'success', icon_custom_emoji_id: ICON.search }]);
       const sr = await tg(env, 'sendMessage', {
         chat_id: chatId,
         message_thread_id: msg.__threadId,
@@ -4218,6 +4218,12 @@ async function kvAudioBook(env, id) {
 async function audioFileInBook(env, bookId, fileId) {
   const bid = Number(bookId), fid = Number(fileId);
   if (!bid || !fid) return null;
+  // D1 بيحمل الصف بالكتاب والملف مع بعض (store_msg بتاع الكتاب ده تحديدًا)،
+  // فده المصدر الأدق. خريطة KV عامة بالـfile_id لوحدها وبتتصادم بين الكتب.
+  try {
+    const row = await env.DB.prepare('SELECT * FROM audio_files WHERE book_id = ? AND id = ?').bind(bid, fid).first();
+    if (row) return Object.assign({ book_id: bid }, row);
+  } catch (e) { snapNote(); }
   let files = [];
   const xb = extraBook(bid);
   if (xb) files = xb.files || [];
@@ -4668,6 +4674,17 @@ async function handleIngest(env, request) {
   // The next source messages that still have no stored copy, in source order:
   // the forwarder asks for a page, forwards it, reports back, asks again. A
   // restart therefore resumes exactly where it stopped.
+  if (request.method === 'GET' && url.pathname === '/ingest/audio/resolve') {
+    const bId = parseInt(url.searchParams.get('book') || '0', 10);
+    const fId = parseInt(url.searchParams.get('file') || '0', 10);
+    const row = await audioFileInBook(env, bId, fId);
+    if (!row) return json({ found: false, book: bId, file: fId }, 200, false);
+    return json({ found: true, book: bId, file: fId,
+      file_id_in_row: Number(row.id) || 0, book_id_in_row: Number(row.book_id) || 0,
+      size_bytes: Number(row.size_bytes) || 0, size: fmtSize(Number(row.size_bytes) || 0),
+      store_msg: Number(row.store_msg) || 0, store_ch: row.store_ch || '', title: row.title || '', file_name: row.file_name || '' }, 200, false);
+  }
+
   if (request.method === 'GET' && url.pathname === '/ingest/audio/manifest') {
     const ch = String(url.searchParams.get('channel') || AUDIO_CH);
     const limit = Math.min(2000, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
