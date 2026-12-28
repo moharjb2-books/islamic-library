@@ -1766,7 +1766,9 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
   // env.SNAP_MAX_ID (the snapshot's last row id, set in wrangler vars) are the
   // post-build ones; they come back newest-first, so they are merged on top and
   // deduped by title. Paging beyond page 0 stays snapshot-only.
-  if (!snapOn && q && offset === 0) {
+  // البحث النصي لازم يشوف D1 كمان ولو السنابشوت شغال: كتاب جديد أو عنوان
+  // اتصلح بعد بناء السنابشوت مكانش بيظهر خالص في البحث.
+  if (q && offset === 0) {
     try {
       const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 2500);
       const liveItems = live.items || [];
@@ -3747,7 +3749,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v44|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v45|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
