@@ -3871,7 +3871,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v79|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v80|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3949,7 +3949,10 @@ async function handleApi(env, request, path, ctx2) {
     if (counts && typeof counts === 'object') counts = { ...counts, all: Math.max(Number(counts.all) || 0, local.length) };
     // الصفحة اللي رجعت أقل من المطلوب لازم الـnext بتاعها يبدأ بعد آخر عنصر
     // ظهر فعلاً، مش بعد حد الصفحة — وإلا بتضيع نتائج بين الصفحتين.
-    let nextOut = sr.next == null ? null : sr.next;
+    // next = off + عدد العناصر اللي رجعت فعلًا للعميل. حسابه من موضع في الفهرس
+    // كان بيتخطى صفوف ظهرت في صفحة اتقلّمت بعدين (dedupe)، فبتضيع نتايج.
+    let nextOut = null;
+    if (local.length && (hasMore || sr.next != null)) nextOut = off + local.length;
     const payload = { items: local.map(publicFile), hasMore, next: nextOut, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
