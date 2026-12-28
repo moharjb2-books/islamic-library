@@ -820,13 +820,9 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // إزاحة متسقة: next = موضع آخر عنصر رجع + ١.
   // next = الموضع اللي بعده في قائمة المطابقات، مش عدد الصفوف: الصفوف المفلترة
   // (junk/مكرر) بتخلي العدّ مختلف، وده كان بيسبب تراكب بين الصفحات.
-  if (pageRows.length && (pageRows.length >= limit || more)) {
-    // next = موضع آخر صف تسلّم فعلًا + ١: كل اللي قبله إما اتسلّم أو اترفض
-    // (junk/مكرر)، فمفيش فجوة ومفيش تكرار.
-    const lastId = Number(pageRows[pageRows.length - 1].id);
-    const lp = posOf.has(lastId) ? posOf.get(lastId) : lastPos;
-    next = (lp >= 0 ? lp + 1 : scanFrom + pageRows.length);
-  }
+  // الإزاحة المعلنة للعميل = off + عدد الصفوف اللي رجعت فعلًا. الصفوف المفلترة
+  // بتتفلتر تاني في الصفحة الجاية، فمفيش تكرار ولا فقدان.
+  if (pageRows.length && (pageRows.length >= limit || more)) next = scanFrom + pageRows.length;
   if (!more && pageRows.length < limit) next = null;
   const hasMore = next !== null;
   // العدّاد = كل المطابقات في الفهرس، مش حجم الشريحة اللي اتفحصت في الصفحة دي.
@@ -3917,7 +3913,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v87|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v88|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4025,6 +4021,10 @@ async function handleApi(env, request, path, ctx2) {
   }
 
   if (path === '/api/file') {
+    // الكتالوج عام، بس مش مفتوح للسحب: حد لكل IP عشان محدش يمشي على ٦٠٠ ألف id.
+    if (await bumpCounter('filemeta', request.headers.get('cf-connecting-ip') || '', 300)) {
+      return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر دقيقة وجرّب تاني.' }, 429);
+    }
     const fid = parseInt(url.searchParams.get('id') || '0', 10);
     if (!fid) return json({ error: 'bad id' }, 400);
     try {
