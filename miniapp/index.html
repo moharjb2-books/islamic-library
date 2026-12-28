@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
-const APP_VERSION = 'v20261228k';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228l';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -503,7 +503,7 @@ window.openCoverLb = function(ev, id, kind) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
   const lb = ensureLb();
   // مساحة الغلاف حسب نوع العنصر: كتاب أو صوتي (الرقم ممكن يكون مشترك)
-  lb.querySelector('img').src = API + '/cover/' + (kind === 'audio' ? 'audio/' : 'book/') + id;
+  lb.querySelector('img').src = API + '/cover/' + (kind === 'audio' ? 'audio/' : 'book/') + id + '?v=' + APP_VERSION;
   lb.classList.add('on');
   document.body.style.overflow = 'hidden';
 };
@@ -541,7 +541,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${API}/cover/book/${f.id}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${API}/cover/book/${f.id}?v=${APP_VERSION}" alt="" loading="lazy" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
