@@ -778,6 +778,8 @@ async function loadMore() {
   if (document.getElementById('results')) updateSearchResults(); else render();
 }
 
+window.retrySearch = function () { state.error = null; state.loading = true; render(); doSearch(); };
+
 async function doSearch() {
   const q = state.q;
   const seq = (state.searchSeq = (state.searchSeq || 0) + 1);
@@ -791,7 +793,16 @@ async function doSearch() {
     if (seq === state.searchSeq) { state.loading = false; if (document.getElementById('results')) updateSearchResults(); else render(); }
     return;
   }
-  if (r && r.error) { state.loading = false; toast(r.message || 'تعذّر البحث، جرّب تاني'); if (document.getElementById('results')) updateSearchResults(); else render(); return; }
+  if (r && r.error) {
+    // فشل الشبكة مش «لا توجد نتائج»: بنحفظ حالة خطأ صريحة وزرار إعادة محاولة،
+    // والعدّاد ميتعرضش صفر.
+    state.error = (r && (r.message || r.error)) ? (r.message || 'تعذّر تحميل النتائج') : 'تعذّر تحميل النتائج';
+    state.counts = null; state.items = []; state.hasMore = false; state.next = null;
+    state.loading = false;
+    if (document.getElementById('results')) updateSearchResults(); else render();
+    return;
+  }
+  state.error = null;
   state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null; state.blocked = !!r.blocked;
   state.loading = false;
   if (document.getElementById('results')) updateSearchResults(); else render();
@@ -1003,6 +1014,7 @@ function resultsHtml() {
       return `<div class="empty"><span class="big">📚</span>تعذّر تحميل القائمة الآن.<br><button class="dl" onclick="loadLatest(0)">إعادة المحاولة</button></div>`;
     }
     if (state.blocked) return `<div class="empty"><span class="big">🚫</span>غير متوفر</div>`;
+    if (state.error) return `<div class="empty"><span class="big">📡</span>${esc(state.error)}<br>مشكلتك مش في البحث — الاتصال قطع في النص.<br><button class="dl" onclick="retrySearch()">حاول تاني</button></div>`;
     const sugHtml = (state.suggestions && state.suggestions.length)
       ? `<div class="sug"><div class="sug-lbl">هل تقصد:</div>
         ${state.suggestions.map((g, i) => `<button onclick="pickSug(${i})">🔎 ${esc(g.title)}</button>`).join('')}
@@ -1033,7 +1045,8 @@ function countText() {
 
 function subText() {
   return (state.tab === 'favs' || state.favOnly) ? 'كتبك المحفوظة'
-    : (state.q && state.counts ? countText() : `أكثر من ${num(state.stats.files)} ملف جاهز للتحميل`);
+    : (state.q && state.counts ? countText()
+      : (state.stats && Number(state.stats.files) > 0 ? `أكثر من ${num(state.stats.files)} ملف جاهز للتحميل` : 'مكتبة إسلامية جاهزة للتحميل'));
 }
 
 function updateSearchResults() {
