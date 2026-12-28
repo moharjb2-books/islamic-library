@@ -363,7 +363,7 @@ if (tg) {
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261227kk';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228a';   // رقم واحد للنسخة، مكتوب في مكان واحد
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -553,18 +553,19 @@ window.download = function(id, direct) {
     .then(() => { delete window.__dlBusy[busyKey]; });
 };
 
-window.shareAudioBook = async function(id) {
+window.shareAudioBook = async function(id, fileId) {
   const b = (state.audio && (state.audio.books || []).find(x => x.id === id))
     || (state.audioBook && state.audioBook.book && state.audioBook.book.id === id ? state.audioBook.book : null);
   const title = (b && b.title) ? audioTitle(b.title) : 'كتاب صوتي من المكتبة الإسلامية';
-  // رابط المشاركة لازم يوصّل ملف فعلي: dl_<fileId> هو المسار المجرَّب،
-  // فبنجيب أول ملف في الكتاب وبنشارك رابطه.
-  let fid = 0;
-  try {
-    const r = await api('/api/audio/book?id=' + id);
-    const f0 = (r && r.files && r.files[0]) || null;
-    if (f0 && f0.id) fid = f0.id;
-  } catch (e) {}
+  // المشاركة بتشاور على الجزء اللي المستخدم فاتحه/نزّله، مش أول جزء دايمًا.
+  let fid = Number(fileId) || Number((state.lastPart || {})[id]) || 0;
+  if (!fid) {
+    try {
+      const r = await api('/api/audio/book?id=' + id);
+      const f0 = (r && r.files && r.files[0]) || null;
+      if (f0 && f0.id) fid = f0.id;
+    } catch (e) {}
+  }
   const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=adl_' + (fid || id);
   // داخل تليجرام ويب navigator.share بيرجع بلا نتيجة أحيانًا: ننسخ الأول
   // ونقول للمستخدم، وبعدها نجرّب شيت المشاركة لو موجود.
@@ -991,6 +992,8 @@ window.audioBookDownload = async function(id) {
   } catch (e) { return openAudioBook(id); }
 };
 window.audioDownload = async function(id) {
+  const bk0 = state.audioBook && state.audioBook.book;
+  if (bk0 && bk0.id) { state.lastPart = state.lastPart || {}; state.lastPart[bk0.id] = id; }
   const busyKey = 'audio:' + id;
   window.__dlBusy = window.__dlBusy || {};
   if (window.__dlBusy[busyKey]) return;
@@ -1100,7 +1103,8 @@ function audioFileRow(f) {
       <h3><span class="aord">${esc(String(ordShown))}</span> ${esc(main)}</h3>
       ${sub ? `<div class="ab-desc">${esc(sub)}</div>` : ''}
       <div class="fname">${meta}</div>
-      ${f.link ? `<button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>`
+      ${f.link ? `<button class="dl" onclick="audioDownload(${f.id})">⬇ تحميل</button>
+        <button class="dl act" onclick="shareAudioBook(${state.audioBook.book.id}, ${f.id})">${SHARE_ICON}مشاركة الجزء ده</button>`
         : `<span class="dl pending">⏳ قيد التجهيز</span>`}
     </div>
   </div>`;

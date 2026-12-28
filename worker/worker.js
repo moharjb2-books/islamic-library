@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261227kk';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228a';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2118,7 +2118,7 @@ async function deliverFile(env, settings, chatId, file) {
   if (file.link) {
     return tg(env, 'sendMessage', {
       chat_id: chatId,
-      text: `📕 ${file.file_name || file.title}\n📎 ${file.ext ? file.ext.toUpperCase() + ' · ' : ''}${fmtSize(file.size_bytes)}`,
+      text: `📕 ${file.file_name || file.title}\n📎 ${file.ext ? file.ext.toUpperCase() + ' · ' : ''}${fmtSize(file.size_bytes)}${Number(file.size_bytes || 0) > 50 * 1024 * 1024 ? '\n\n⚠️ الملف أكبر من حد تليجرام للبوتات (٥٠ ميجا)، فبعتلك الرابط المباشر بدل الملف.' : ''}`,
       reply_markup: { inline_keyboard: [[{ text: '⬇️ فتح الملف في القناة', url: file.link }]] },
     });
   }
@@ -4548,7 +4548,10 @@ async function deliverAudio(env, settings, chatId, file) {
   // 1) The bot's own copy: the file was forwarded into our storage channel and
   //    the bot received it, so this file_id sends it straight away, at any size
   //    Telegram itself accepts, with the audio title/performer kept.
-  if (file.file_id) {
+  // حد تليجرام للبوتات ٥٠ ميجا: ملف أكبر من كده بيترفض من الإرسال بالـfile_id،
+  // فبنروح على النسخ من القناة (نسخة على السيرفر) وبعدها الرابط المباشر.
+  const tooBig = Number(file.size_bytes || 0) > 50 * 1024 * 1024;
+  if (file.file_id && !tooBig) {
     const cap = fileCaption({ file_name: name, title: file.title, ext: file.ext }, env);
     const isAudio = ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'aac', 'wav', 'flac', 'mpeg'].includes(String(file.ext || '').toLowerCase());
     const r = await tg(env, isAudio ? 'sendAudio' : 'sendDocument', isAudio
@@ -4577,9 +4580,12 @@ async function deliverAudio(env, settings, chatId, file) {
     }
     console.error('audio copy failed:', ch, mid, (r && r.description) || '');
   }
+  const bigNote = tooBig
+    ? '\n\n⚠️ الملف أكبر من حد تليجرام لإرسال الملفات من البوت (٥٠ ميجا)، فبنبعتلك الرابط المباشر بدل الملف.'
+    : '';
   const linkRes = await tg(env, 'sendMessage', {
     chat_id: chatId,
-    text: `🎧 ${name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_+/g, ' ')}\n📎 ${fmtSize(file.size_bytes)}\n\nالملف موجود في قناة الكتب الصوتية:`,
+    text: `🎧 ${name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_+/g, ' ')}\n📎 ${fmtSize(file.size_bytes)}\n\nالملف موجود في قناة الكتب الصوتية:${bigNote}`,
     reply_markup: { inline_keyboard: [[{ text: '⬇️ فتح الملف في القناة', url: file.link || ('https://t.me/' + (file.ch || AUDIO_CH) + '/' + file.msg) }]] },
   });
   return { ok: Boolean(linkRes && linkRes.ok), delivered: 'link', result: linkRes && linkRes.result };
@@ -5162,6 +5168,16 @@ async function handleFetch(request, env, ctx) {
       return new Response(r.body, { headers: { 'content-type': 'application/json' } });
     }
 
+    // Which ids already have a cover: the cover worker skips them instead of
+    // re-uploading the same photo on every pass.
+    if (path === '/ingest/coverids') {
+      const u0 = new URL(request.url);
+      if (u0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
+      const stub0 = await coverDo(env);
+      if (!stub0) return json({ ok: false }, 500);
+      const r0 = await stub0.fetch('https://fav/cover-ids');
+      return new Response(r0.body, { headers: { 'content-type': 'application/json' } });
+    }
     if (path === '/ingest/coverstats') {
       const url0 = new URL(request.url);
       if (url0.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
