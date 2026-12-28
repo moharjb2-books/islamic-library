@@ -56,7 +56,7 @@ async def telegram_checks():
         s = await c.send_message(BOT, 'تفسير سورة الفاتحة')
         sent.append(s.id)
         ok3 = False; note3 = 'no cards'
-        for _ in range(12):
+        for _ in range(18):
             await asyncio.sleep(1.5)
             msgs = await c.get_messages(BOT, limit=3)
             for x in msgs:
