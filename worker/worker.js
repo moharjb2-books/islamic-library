@@ -3805,6 +3805,8 @@ async function handleApi(env, request, path, ctx2) {
       }
     }
     local = dedupeRows(local);
+    // مرة أخيرة قبل العرض: أي كتاب مكرر بنفس العنوان بيتشال (البحث واللستة).
+    if (q) local = dedupeRows(local);
     const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
