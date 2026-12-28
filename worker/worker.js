@@ -3884,12 +3884,10 @@ async function handleApi(env, request, path, ctx2) {
         const stored = Number(settings['stats:files'] || 0) || 0;
         if (stored) files = stored; else if (cached) files = cached;
       }
+      // القنوات من السنابشوت مش من D1: القراءة ممنوعة تعتمد على قاعدة البيانات.
       let channels = 0;
-      try {
-        const ch = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
-        channels = Number(ch && ch.c) || 0;
-      } catch (e) { channels = 0; }
-      if (files) return json({ files, channels, snapshot: false, deduped: false });
+      try { const m = await snapMeta(); channels = Number(m && m.channels) || 0; } catch (e) { channels = 0; }
+      if (files) return json({ files, channels, snapshot: true, deduped: false });
     } catch (e) {}
     try {
       const meta = await snapMeta();
@@ -3918,7 +3916,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v92|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v93|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
