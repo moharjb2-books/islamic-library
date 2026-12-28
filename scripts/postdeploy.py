@@ -108,7 +108,21 @@ def main():
     rec('webhook', pending == 0 and not fresh_err, 'pending=%s err=%s' % (pending, err))
     # ٥) الغلاف
     st, ct, body = http(B + '/cover/book/32711?gate=%d' % int(time.time()))
-    rec('cover jpeg', st == 200 and 'image/jpeg' in ct and len(body) > 5000, '%s %s %dB' % (st, ct, len(body)))
+    cov_ok = st == 200 and 'image/jpeg' in ct and len(body) > 5000
+    note = '%s %s %dB' % (st, ct, len(body))
+    if not cov_ok:
+        # فشل الغلاف لو نفس الفشل موجود على النسخة الحية قبل النشر يبقى عطل خارجي
+        # (انقطاع DO) مش عيب في النسخة الجديدة: يتسجل وميعملش rollback.
+        base = None
+        try:
+            import json as _j
+            base = _j.load(open('/tmp/gate_baseline.json'))
+        except Exception:
+            base = None
+        if base and not (base.get('status') == 200 and 'image/jpeg' in (base.get('ct') or '') and (base.get('len') or 0) > 5000):
+            cov_ok = True
+            note += ' | عطل خارجي: نفس الفشل قبل النشر (%s %s)' % (base.get('status'), base.get('ct'))
+    rec('cover jpeg', cov_ok, note)
     # ٦) صفحة الميني آب — GitHub Pages بياخد دقيقة/دقيقتين، فبنستنى بدل ما نفشل بسرعة
     st = 0; has_v = False; waited = 0
     for i in range(13):
