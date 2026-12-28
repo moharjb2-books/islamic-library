@@ -694,24 +694,10 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // Forced-channel (cr_wrr) rows form a contiguous id block. Scan that block
   // first so the owner's channel always tops the results, then the rest
   // newest-first. Without this, common words surface only the latest channel.
-  let ordered = orRanked;  // OR ranking is already the scan order
-  try {
-    const meta = await snapMeta();
-    if (!orRanked && meta && meta.forced_lo != null && meta.forced_hi != null && cand.length > 1) {
-      let a = 0, b = cand.length;
-      while (a < b) { const m = (a + b) >> 1; if (cand[m] < meta.forced_lo) a = m + 1; else b = m; }
-      const lo = a;
-      a = lo; b = cand.length;
-      while (a < b) { const m = (a + b) >> 1; if (cand[m] <= meta.forced_hi) a = m + 1; else b = m; }
-      const hi = a - 1;
-      if (lo <= hi) {
-        ordered = [];
-        for (let i = hi; i >= lo; i--) ordered.push(cand[i]);   // forced block, newest first
-        for (let i = cand.length - 1; i > hi; i--) ordered.push(cand[i]);  // newer channels
-        for (let i = lo - 1; i >= 0; i--) ordered.push(cand[i]);           // older channels
-      }
-    }
-  } catch (e) {}
+  // تسلسل واحد للنتائج: نفس الترتيب في كل الصفحات (id تصاعدي، والمشي من
+  // الآخر = الأحدث أولًا). كان فيه مسار ترتيب تاني للصفحة الأولى، فموضع
+  // «الصفحة الجاية» بيتحسب على تسلسل غير اللي العميل بيكمّل عليه → ترقيم ملخبط.
+  cand = cand.slice().sort((a, b) => a - b);
   // Deterministic result pool. The same query always walks the same candidate
   // sequence with the same fetch budget, so pages line up, no row repeats and
   // the count never depends on who searched before. The pool is deduped and
@@ -726,9 +712,9 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   const BATCH = 60;
   // مع cursor بالـid بنمشي على cand المرتّبة بالـid (مش ordered بالصلة)،
   // وإلا الفهرس اللي بنحسب عليه مختلف عن اللي بنمشي عليه.
-  const seq = afterId ? null : ordered;
-  const total = seq ? seq.length : cand.length;
-  const gAt = k => (seq ? seq[k] : cand[total - 1 - k]);
+  const seq = null;   // دائمًا cand (مرتب تصاعديًا) — نفس التسلسل في وضع الإزاحة ووضع الـcursor
+  const total = cand.length;
+  const gAt = k => cand[total - 1 - k];
   const hidden = await hiddenTable();
   const pool = [];
   let lastPos = -1;   // موضع آخر صف دخل الصفحة في قائمة المطابقات
@@ -831,9 +817,14 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   if (!more && pageRows.length < limit) next = null;
   const hasMore = next !== null;
   // العدّاد = كل المطابقات في الفهرس، مش حجم الشريحة اللي اتفحصت في الصفحة دي.
-  const allCount = Math.max(sortedAll.length, Array.isArray(cand) ? cand.length : 0);
+  // العدّاد = عدد الصفوف القابلة للتسليم اللي اتفحصت فعلًا (بعد junk/التكرار/
+  // الإخفاء). العدّاد القديم كان بيعدّ المرشّحين قبل الفلترة فيخالف الكروت.
+  // لو النافذة اتقصّت (POOL_MAX/SCAN_MAX) بنقول capped فالواجهة تخفي الرقم
+  // بدل ما تعرض رقم غلط.
+  const clipped = more || sortedAll.length >= POOL_MAX || stopPos < total;
+  const allCount = sortedAll.length;
   return { items: pageRows, hasMore, next,
-           counts: { all: allCount, capped: more, total: allCount }, fuzzy };
+           counts: { all: allCount, capped: clipped, total: allCount }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
@@ -2243,6 +2234,20 @@ async function deliverFile(env, settings, chatId, file) {
       return r;
     }
     // fallback to link
+  }
+  // صف «link» مش معناه إن مفيش نسخة نقدر نبعتّها: البوت عضو في القناة، فبنجرّب
+  // الكوبي منها (وبعده forward) قبل ما نبعت الرابط. ده كان سبب «مفيش ملف بيتبعت».
+  if (file.channel && Number(file.message_id) > 0) {
+    const fc = String(file.channel).startsWith('-') ? String(file.channel)
+      : (/^\d+$/.test(String(file.channel)) ? '-100' + String(file.channel) : '@' + String(file.channel));
+    let rc = await tg(env, 'copyMessage', { chat_id: chatId, from_chat_id: fc, message_id: Number(file.message_id), protect_content: protect });
+    if (!(rc && rc.ok)) {
+      rc = await tg(env, 'forwardMessage', { chat_id: chatId, from_chat_id: fc, message_id: Number(file.message_id), protect_content: protect });
+    }
+    if (rc && rc.ok) {
+      try { const mid = rc.result && rc.result.message_id; if (mid) await tg(env, 'editMessageCaption', { chat_id: chatId, message_id: mid, caption: fileCaption(file, env) }); } catch (e) {}
+      return rc;
+    }
   }
   if (file.link) {
     return tg(env, 'sendMessage', {
