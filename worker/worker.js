@@ -4729,13 +4729,14 @@ async function coverGet(env, id) {
 
 // Covers kept as Telegram photo ids: a tiny table of ids, no bytes anywhere.
 let coverTgReady = false;
+let coverTgErr = '';
 async function ensureCoverTg(env) {
   if (coverTgReady) return true;
   try {
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS covers_tg(id INTEGER PRIMARY KEY, file_id TEXT NOT NULL, at INTEGER)').run();
     coverTgReady = true;
     return true;
-  } catch (e) { return false; }
+  } catch (e) { coverTgErr = 'create:' + ((e && e.message) || e); return false; }
 }
 async function coverTgGet(env, id) {
   try {
@@ -4750,7 +4751,7 @@ async function coverTgPut(env, id, fileId) {
     await env.DB.prepare('INSERT INTO covers_tg(id, file_id, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET file_id = excluded.file_id, at = excluded.at')
       .bind(Number(id), String(fileId), Math.floor(Date.now() / 1000)).run();
     return true;
-  } catch (e) { return false; }
+  } catch (e) { coverTgErr = 'put:' + ((e && e.message) || e); return false; }
 }
 async function coverStoreFromPhoto(env, fileId, id) {
   // The photo is already on Telegram: keep only its file_id. No bytes are
@@ -5739,7 +5740,7 @@ async function handleFetch(request, env, ctx) {
         } catch (e) { fid = ''; }
       }
       if (!fid) return json({ ok: false, error: 'no_file_id' }, 500);
-      if (!(await coverTgPut(env, cid, fid))) return json({ ok: false, error: 'db' }, 500);
+      if (!(await coverTgPut(env, cid, fid))) return json({ ok: false, error: 'db', detail: coverTgErr }, 500);
       return json({ ok: true, id: cid, file_id: fid });
     }
 
