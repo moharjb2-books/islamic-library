@@ -127,11 +127,11 @@ def catalog_checks():
     if newest and latest:
         nid = int(newest[0].get('id') or 0)
         nt = tkey(newest[0].get('title'))
-        ok7 = (nid in top_ids) or any(tkey(x.get('title')) == nt for x in latest[:10])
+        # المطلوب الحرفي: أحدث كتاب يدخل الكتالوج يبقى أول واحد في «أحدث الإضافات».
+        ok7 = (int(top_ids[0] if top_ids else 0) == nid)
         if not ok7:
-            ts = [int(x.get('created_at') or 0) for x in latest[:6]]
-            ok7 = ts == sorted(ts, reverse=True) and len([t for t in ts if t]) >= 2
-            note7 += ' | order %s' % ts[:6]
+            ok7 = (nid in top_ids) or any(tkey(x.get('title')) == nt for x in latest[:10])
+            note7 += ' | matched by title/id in top10'
     rec('latest by time', ok7, note7)
     # ٨) غلاف حقيقي (jpeg) لأحدث كتاب، ونص الكارت داخل الكادر لو الغلاف مولّد
     cover_ok = False; cover_note = 'no id'

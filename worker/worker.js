@@ -1787,7 +1787,16 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       const add = (live.items || []).filter(r => !have.has(titleKey(r.file_name || r.title)));
       const all = add.concat(base.items);
       all.sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
-      base.items = all.slice(0, limit);
+      // أحدث صف في D1 بيتثبّت أول القائمة مهما كان: القسم تراكمي والجديد فوق،
+      // وممنوع أي شرط/تشابه عناوين يمنعه من الظهور.
+      const liveTop = (live.items || [])[0];
+      if (liveTop) {
+        const lid = Number(liveTop.id);
+        const rest = all.filter(x => Number(x.id) !== lid);
+        base.items = [liveTop].concat(rest).slice(0, limit);
+      } else {
+        base.items = all.slice(0, limit);
+      }
     } catch (e) {}
   }
   // One search for both the bot and the mini app: the bundle-only books (ids
