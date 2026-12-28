@@ -24,6 +24,9 @@ except Exception as e:
 PY
 cat /tmp/gate_baseline.json
 npx wrangler deploy --minify 2>&1 | tail -3
+# النسخة الجديدة محتاجة ثواني لحد ما تتوزّع على الحافة؛ البوابة كانت بتحكم على
+# النسخة القديمة وتعمل rollback بالغلط.
+sleep 12
 python3 scripts/postdeploy.py
 RC=$?
 if [ $RC -ne 0 ]; then

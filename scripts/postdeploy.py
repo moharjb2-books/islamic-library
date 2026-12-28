@@ -111,10 +111,14 @@ def catalog_checks():
     newest = []
     try: newest = (json.loads(body or b'{}').get('items') or [])
     except Exception: newest = []
-    st2, ct2, body2 = http(B + '/api/latest?nocache=1&gate=%d' % int(time.time()), timeout=30)
     latest = []
-    try: latest = (json.loads(body2 or b'{}').get('items') or [])
-    except Exception: latest = []
+    for _try in range(3):
+        st2, ct2, body2 = http(B + '/api/latest?nocache=1&gate=%d-%d' % (int(time.time()), _try), timeout=30)
+        try: latest = (json.loads(body2 or b'{}').get('items') or [])
+        except Exception: latest = []
+        if latest and int(latest[0].get('id') or 0) == int((newest[0].get('id') if newest else 0) or -1):
+            break
+        time.sleep(5)
     top_ids = [int(x.get('id') or 0) for x in latest[:5]]
     # الكتاب الأحدث فعليًا (بوقت الإضافة من D1) لازم يظهر في أول ١٠ من القائمة.
     # بنطابق بالعنوان كمان لأن نفس الكتاب ممكن يتضاف تاني بنفس الاسم.
