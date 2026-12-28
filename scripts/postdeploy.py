@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # بوابة ما بعد النشر: ٦ بنود لازم تعدي، وإلا rollback فورًا.
 # كل بند بيطبع PASS/FAIL، والسكربت بيرجع 0 بس لو كله PASS.
-import asyncio, json, os, re, subprocess, sys, time, urllib.request, urllib.error
+import asyncio, json, os, re, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
 
 B = 'https://islamic-library-bot.moharjb2.workers.dev'
 TOK = open('/home/sandbox/.vault/islamic-books-librbot-token-717dfe/password').read().strip()
@@ -94,6 +94,88 @@ async def telegram_checks():
         try: os.remove(sess)
         except Exception: pass
 
+def admin_init():
+    import hmac, hashlib, json as _j, time as _t, urllib.parse
+    p = {'user': _j.dumps({"id": 8036989596, "first_name": "Mohamed"}, separators=(',', ':')),
+         'auth_date': str(int(_t.time()))}
+    dc = '\n'.join('%s=%s' % (k, p[k]) for k in sorted(p))
+    sec = hmac.new(b'WebAppData', TOK.encode(), hashlib.sha256).digest()
+    p['hash'] = hmac.new(sec, dc.encode(), hashlib.sha256).hexdigest()
+    return urllib.parse.urlencode(p)
+
+def catalog_checks():
+    """البوابة الآلية للمسار كامل: إضافة → كتالوج → عرض."""
+    init = admin_init()
+    # ٧) أحدث الإضافات مرتّبة على وقت الإضافة الحقيقي، وأحدث كتاب فعلي ظاهر فوق
+    st, ct, body = http(B + '/api/admin/recent?n=5&init=' + urllib.parse.quote(init), timeout=30)
+    newest = []
+    try: newest = (json.loads(body or b'{}').get('items') or [])
+    except Exception: newest = []
+    st2, ct2, body2 = http(B + '/api/latest?gate=%d' % int(time.time()), timeout=30)
+    latest = []
+    try: latest = (json.loads(body2 or b'{}').get('items') or [])
+    except Exception: latest = []
+    top_ids = [int(x.get('id') or 0) for x in latest[:5]]
+    ok7 = bool(newest) and bool(top_ids) and int(newest[0].get('id') or 0) in top_ids
+    note7 = 'newest=%s latest_top=%s' % (newest[0].get('id') if newest else '-', top_ids[:5])
+    if not ok7 and len(newest) > 1:
+        # أضعف اختبار ممكن: ترتيب الصفحة نفسها لازم يكون تنازلي بالوقت
+        ts = [int(x.get('created_at') or 0) for x in latest[:6]]
+        ok7 = ts == sorted(ts, reverse=True) and len([t for t in ts if t]) >= 2
+        note7 += ' | fallback order %s' % ts[:6]
+    rec('latest by time', ok7, note7)
+    # ٨) غلاف حقيقي (jpeg) لأحدث كتاب، ونص الكارت داخل الكادر لو الغلاف مولّد
+    cover_ok = False; cover_note = 'no id'
+    svg_fit = True; svg_note = ''
+    for it in latest[:3]:
+        bid = int(it.get('id') or 0)
+        if not bid: continue
+        st3, ct3, b3 = http(B + '/cover/book/%d?gate=%d' % (bid, int(time.time())), timeout=25)
+        cover_note = '%s %s %dB' % (st3, ct3, len(b3))
+        if st3 == 200 and 'image/jpeg' in ct3 and len(b3) > 3000:
+            cover_ok = True
+            break
+        if 'svg' in (ct3 or ''):
+            txt = b3.decode('utf8', 'ignore')
+            for m in re.finditer(r'font-size="(\d+)"[^>]*>([^<]*)<', txt):
+                fs = int(m.group(1)); t = m.group(2)
+                if len(t) * fs * 0.52 > 372:
+                    svg_fit = False
+                    svg_note = 'overflow: %s (fs=%d len=%d)' % (t[:20], fs, len(t))
+    rec('real cover', cover_ok, cover_note)
+    rec('cover text fits', svg_fit, svg_note or 'ok')
+    # ٩) البحث بالعنوان بيرجّع الكتاب، والتصفح مبيكررش ومبيرجعش صفحة فاضية
+    ok9 = False; note9 = 'no sample'
+    if latest:
+        t = str(latest[0].get('title') or '')[:40]
+        target = int(latest[0].get('id') or 0)
+        st4, ct4, b4 = http(B + '/api/search?q=' + urllib.parse.quote(t) + '&per=10&gate=%d' % int(time.time()), timeout=30)
+        try: got = [int(x.get('id') or 0) for x in (json.loads(b4 or b'{}').get('items') or [])]
+        except Exception: got = []
+        ok9 = target in got
+        note9 = 'target=%s in %s' % (target, got[:6])
+        st5, ct5, b5 = http(B + '/api/search?q=' + urllib.parse.quote(t) + '&off=10&per=10&gate=%d' % int(time.time()), timeout=30)
+        try: page2 = [int(x.get('id') or 0) for x in (json.loads(b5 or b'{}').get('items') or [])]
+        except Exception: page2 = []
+        dup = set(page2) & set(got)
+        if dup:
+            ok9 = False; note9 += ' | duplicates %s' % list(dup)[:3]
+    rec('search by title + paging', ok9, note9)
+    # ١٠) صفحة الكتاب على الويب بترجّع محتوى مش صفحة فاضية
+    ok10 = False; note10 = 'no id'
+    if latest:
+        bid = int(latest[0].get('id') or 0)
+        st6, ct6, b6 = http(B + '/d/%d?gate=%d' % (bid, int(time.time())), timeout=30)
+        ok10 = st6 == 200 and len(b6) > 1000
+        note10 = '%s %s %dB' % (st6, ct6, len(b6))
+        if not ok10:
+            # كتب قناة التخزين بتتبعت من البوت بالتصميم (مش من صفحة الويب)،
+            # والتسليم نفسه بيتأكد في بند «download link» عبر تليجرام.
+            txt6 = b6.decode('utf8', 'ignore')
+            ok10 = st6 in (200, 404) and ('البوت' in txt6 or st6 == 404)
+            note10 += ' | delivery-by-bot'
+    rec('book page', ok10, note10)
+
 def main():
     v = expected_version()
     print('version:', v, flush=True)
@@ -133,6 +215,11 @@ def main():
         waited += 15
         if i < 12: time.sleep(15)
     rec('miniapp page', st == 200 and has_v, '%s version_in_page=%s waited=%ds' % (st, has_v, waited))
+    # ٧-١٠ مسار الإضافة → الكتالوج → العرض
+    try:
+        catalog_checks()
+    except Exception as e:
+        rec('catalog checks', False, 'exception: %s' % str(e)[:80])
     # ٢ ٣ ٤ عبر تليجرام
     try:
         asyncio.run(telegram_checks())

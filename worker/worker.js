@@ -3704,8 +3704,10 @@ async function handleApi(env, request, path, ctx2) {
     // Local channels and external libraries searched together, in parallel.
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
+    // القائمة بلا استعلام (أحدث الإضافات) مش بتتكاش: كتاب جديد لازم يظهر فورًا،
+    // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const ckey = (q && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v41|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v42|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
