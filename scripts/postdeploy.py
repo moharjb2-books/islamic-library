@@ -128,6 +128,7 @@ def catalog_checks():
         return _re.sub(r'\s+', ' ', s2).strip()[:40]
     # أحدث صف مش عنوانه مكسور (نفس فلتر الواجهة)
     # أحدث صف عنوانه فيه حروف عربية (نفس قاعدة العرض: أسماء الهاش/الكود مستبعدة)
+    import re as _re2
     _ar = [x for x in newest if _re2.search(r'[\u0621-\u064A]', str(x.get('title') or ''))]
     if _ar: newest = _ar
     ok7 = False
