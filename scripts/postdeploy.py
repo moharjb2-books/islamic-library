@@ -111,7 +111,7 @@ def catalog_checks():
     newest = []
     try: newest = (json.loads(body or b'{}').get('items') or [])
     except Exception: newest = []
-    st2, ct2, body2 = http(B + '/api/latest?gate=%d' % int(time.time()), timeout=30)
+    st2, ct2, body2 = http(B + '/api/latest?nocache=1&gate=%d' % int(time.time()), timeout=30)
     latest = []
     try: latest = (json.loads(body2 or b'{}').get('items') or [])
     except Exception: latest = []
