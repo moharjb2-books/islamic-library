@@ -3765,7 +3765,8 @@ async function handleApi(env, request, path, ctx2) {
     if (q && isBlockedQuery(settings, q)) {
       return json({ items: [], hasMore: false, next: null, counts: null, suggestions: null, external: [], blocked: true, message: BLOCKED_REPLY });
     }
-    const perPage = parseInt(settings.per_page, 10) || 10;
+    // حجم الصفحة من الإعدادات، ويقدر العميل يطلبه صريح (٥–٥٠) للاختبار.
+    const perPage = Math.min(50, Math.max(5, parseInt(url.searchParams.get('per') || '', 10) || parseInt(settings.per_page, 10) || 10));
     // Local channels and external libraries searched together, in parallel.
     const audioOnly = ext === 'audio';
     // Edge cache: popular and repeated queries are answered without touching the index (10 min).
@@ -3775,7 +3776,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v51|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v52|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
