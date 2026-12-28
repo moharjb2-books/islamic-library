@@ -3772,8 +3772,10 @@ async function handleApi(env, request, path, ctx2) {
     // القائمة بلا استعلام (أحدث الإضافات) مش بتتكاش: كتاب جديد لازم يظهر فورًا،
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
-    const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v50|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+    // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
+    // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
+    const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v51|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
