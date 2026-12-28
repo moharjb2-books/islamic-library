@@ -190,7 +190,13 @@ def catalog_checks():
         except Exception: got = []
         ok9 = target in got
         note9 = 'target=%s in %s' % (target, got[:6])
-        st5, ct5, b5 = http(B + '/api/search?q=' + urllib.parse.quote(t) + '&off=10&per=10&gate=%d' % int(time.time()), timeout=30)
+        # المستخدم بيمشي على الـnext اللي السيرفر بيرجعه، فالفحص لازم يمشي عليه
+        # كمان — مش بيفترض off=10.
+        nxt = None
+        try: nxt = json.loads(b4 or b'{}').get('next')
+        except Exception: nxt = None
+        off2 = int(nxt) if isinstance(nxt, (int, float)) or (isinstance(nxt, str) and str(nxt).isdigit()) else 10
+        st5, ct5, b5 = http(B + '/api/search?q=' + urllib.parse.quote(t) + '&off=%d&per=10&gate=%d' % (off2, int(time.time())), timeout=30)
         try: page2 = [int(x.get('id') or 0) for x in (json.loads(b5 or b'{}').get('items') or [])]
         except Exception: page2 = []
         dup = set(page2) & set(got)

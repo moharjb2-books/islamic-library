@@ -757,8 +757,11 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio) {
   if (offset + limit < sortedAll.length) next = startPos * 1000 + offset + limit;
   else if (more) next = stopPos * 1000;
   const hasMore = next !== null;
+  // العدّاد لازم يعبّر عن كل المطابقات مش عن الشريحة اللي اتفحصت في الصفحة دي،
+  // وإلا بيطلع أقل من عدد الكروت نفسها.
+  const allCount = Math.max(sortedAll.length, Array.isArray(cand) ? cand.length : 0);
   return { items: sortedAll.slice(offset, offset + limit), hasMore, next,
-           counts: { all: sortedAll.length, capped: more, total: cand.length }, fuzzy };
+           counts: { all: allCount, capped: more, total: allCount }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
