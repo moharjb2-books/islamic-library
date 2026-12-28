@@ -3987,10 +3987,13 @@ async function handleApi(env, request, path, ctx2) {
     // العدّاد مينفعش يبقى أقل من الكروت المعروضة: ده تناقض بيشوفه المستخدم.
     if (counts && typeof counts === 'object') {
       const shown = local.length;
-      // لو مفيش صفحات تانية، عدد النتائج = اللي ظاهر بالظبط. ولو فيه صفحات
-      // تانية، الرقم بيبقى تقديري (والواجهة بتخفيه لما capped).
-      const best = Math.max(Number(counts.all) || 0, Number(counts.total) || 0, shown);
-      counts = { ...counts, all: best };
+      if (counts.capped || counts.all == null) {
+        // رقم مش مضمون: منعرضهوش خالص بدل رقم بيتغير مع كل صفحة
+        counts = { all: null, capped: true };
+      } else {
+        // مضمون: مينفعش يبقى أقل من الكروت المعروضة
+        counts = { ...counts, all: Math.max(Number(counts.all) || 0, shown), capped: false };
+      }
     }
     let suggestions = null;
     if (q && !local.length) { try { suggestions = await suggestTitles(env, q, 3); } catch (e) {} }
