@@ -2533,6 +2533,8 @@ async function handleUpdate(env, update, ctx2) {
         chat_id: chatId,
         menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } },
       }));
+      // /start العادي بيغطي الترحيب، فمش محتاجين ترحيب الميني آب كمان.
+      try { await env.DB.prepare('UPDATE users SET mini_welcomed = 1 WHERE user_id = ?').bind(from.id).run(); } catch (e) {}
       return sendWelcome(env, settings, chatId);
     }
 
@@ -3338,6 +3340,41 @@ function dbDown() {
 }
 
 
+// أول ما الميني آب يتفتح، البوت «يبدأ» في الخلفية: رسالة ترحيب حقيقية
+// في محادثة المستخدم، مرة واحدة. لو المستخدم عمره ما بدأ البوت، تليجرام
+// بيرفض بـ403 (مش من عندنا) — بنسجّل المحاولة وبنسيب /start العادي يظبطها.
+let miniCols = false;
+async function miniStart(env, user) {
+  if (!user || !user.id) return;
+  try {
+    if (!miniCols) {
+      try { await env.DB.prepare('ALTER TABLE users ADD COLUMN mini_welcomed INTEGER DEFAULT 0').run(); } catch (e) {}
+      try { await env.DB.prepare('ALTER TABLE users ADD COLUMN mini_wel_at INTEGER DEFAULT 0').run(); } catch (e) {}
+      miniCols = true;
+    }
+    const row = await env.DB.prepare('SELECT mini_welcomed, mini_wel_at FROM users WHERE user_id = ?').bind(user.id).first();
+    const now = Math.floor(Date.now() / 1000);
+    if (row && Number(row.mini_welcomed) === 1) return;
+    if (row && Number(row.mini_wel_at) > now - 21600) return;
+    await env.DB.prepare('UPDATE users SET mini_wel_at = ? WHERE user_id = ?').bind(now, user.id).run();
+    const nm = String(user.first_name || '').slice(0, 40);
+    const r = await tg(env, 'sendMessage', {
+      chat_id: user.id,
+      text: `أهلًا ${nm ? nm + ' ' : ''}👋\nالمكتبة الإسلامية الشاملة اتفتحت معاك.\n\nابحث عن أي كتاب أو كتاب صوتي وهجيبه لك هنا، وترجع للمكتبة في أي وقت من الزرار تحت.`,
+      reply_markup: { inline_keyboard: [
+        [{ text: '🔍 افتح المكتبة', web_app: { url: miniUrl(env) } }],
+        [{ text: '🎧 الكتب الصوتية', callback_data: 'abooks' }],
+      ] },
+    });
+    if (r && r.ok) {
+      await env.DB.prepare('UPDATE users SET mini_welcomed = 1 WHERE user_id = ?').bind(user.id).run();
+      try { await tg(env, 'setChatMenuButton', { chat_id: user.id, menu_button: { type: 'web_app', text: 'بحث في المكتبة', web_app: { url: miniUrl(env) } } }); } catch (e) {}
+    } else if (r && Number(r.error_code) === 403) {
+      console.log('mini start 403 (user never started the bot):', user.id, String(r.description || '').slice(0, 60));
+    }
+  } catch (e) { snapNote(); }
+}
+
 // ---- تنزيل مباشر جوه الميني آب (من غير ما يفتح المحادثة) ----
 // لينك موقّع قصير العمر، والملف بيتسحب من تليجرام نفسه ويتقدّم للمتصفح.
 async function hmacSign(env, msg) {
@@ -3770,6 +3807,7 @@ async function handleApi(env, request, path, ctx2) {
     const user = await apiUser(env, request);
     if (!user) return json({ error: 'unauthorized' }, 401);
     try { await trackUser(env, user); } catch (e) { snapNote(); }
+    defer(ctx2, miniStart(env, user));
     let admin = false;
     try { admin = await isAdmin(env, settings, user.id); } catch (e) { snapNote(); }
     return json({ user_id: user.id, is_admin: admin, is_owner: isOwner(env, user.id) });
@@ -4878,7 +4916,7 @@ async function handleIngest(env, request) {
       } catch (e) { out.pickErr = String(e).slice(0, 100); }
     }
     const uq = Number(url.searchParams.get('usr') || 0);
-    if (uq) { try { out.user = await env.DB.prepare('SELECT user_id, first_name, last_seen FROM users WHERE user_id = ?').bind(uq).first(); } catch (e) { out.userErr = String(e).slice(0, 80); } }
+    if (uq) { try { out.user = await env.DB.prepare('SELECT user_id, first_name, last_seen, mini_welcomed, mini_wel_at FROM users WHERE user_id = ?').bind(uq).first(); } catch (e) { out.userErr = String(e).slice(0, 80); } }
     const skey = url.searchParams.get('skey');
     if (skey) { try { out.setting = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(skey).first(); } catch (e) { out.settingErr = String(e).slice(0, 80); } }
     return json(out);
