@@ -3798,7 +3798,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v60|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v61|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -4208,13 +4208,31 @@ async function handleApi(env, request, path, ctx2) {
     }
     // Entries saved while D1 was down carry only an id; fill them in from the
     // snapshot when it can answer, without a D1 read.
-    let filled = false;
-    for (const it of list) {
-      if (it && it.id && !it.title) {
-        try { const row = await getFileById(env, it.id); if (row) { Object.assign(it, publicFile(row), { at: it.at }); filled = true; } } catch (e) {}
+    // تعبئة العناصر الناقصة باستعلام واحد لكل ٤٠ id بدل استعلام لكل عنصر،
+    // وأي id ماوصلش من الدفعة بيرجع لمسار السنابشوت المفرد.
+    const missing = list.filter(it => it && it.id && !it.title).map(it => Number(it.id)).filter(Boolean);
+    if (missing.length) {
+      const got = new Map();
+      for (let i = 0; i < missing.length; i += 40) {
+        const chunk = missing.slice(i, i + 40);
+        try {
+          const r = await withTimeout(env.DB.prepare(
+            'SELECT * FROM files WHERE id IN (' + chunk.map(() => '?').join(',') + ')').bind(...chunk).all(), 2500);
+          for (const row of (r.results || [])) got.set(Number(row.id), row);
+        } catch (e) { snapNote(); }
       }
+      let filled = false;
+      for (const it of list) {
+        if (it && it.id && !it.title) {
+          const row = got.get(Number(it.id));
+          if (row) { Object.assign(it, publicFile(row), { at: it.at }); filled = true; }
+          else {
+            try { const r2 = await getFileById(env, it.id); if (r2) { Object.assign(it, publicFile(r2), { at: it.at }); filled = true; } } catch (e) {}
+          }
+        }
+      }
+      if (filled) { try { await favSave(env, user.id, list); } catch (e) {} }
     }
-    if (filled) { try { await favSave(env, user.id, list); } catch (e) {} }
     return json({ items: list.filter(Boolean) });
   }
 
