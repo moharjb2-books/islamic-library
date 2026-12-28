@@ -1778,6 +1778,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       }
     } catch (e) {}
   }
+  let liveNewestRow = null;
   if (!q && offset === 0) {
     // "Latest additions" is a date list. Merge the live D1 rows with the
     // snapshot page and sort the whole page by created_at — never by id, whose
@@ -1792,6 +1793,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       // أحدث صف في D1 بيتثبّت أول القائمة مهما كان: القسم تراكمي والجديد فوق،
       // وممنوع أي شرط/تشابه عناوين يمنعه من الظهور.
       const liveTop = (live.items || []).slice().sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0))[0];
+      liveNewestRow = liveTop || null;
       if (liveTop) {
         const lid = Number(liveTop.id);
         const rest = all.filter(x => Number(x.id) !== lid);
@@ -1827,6 +1829,12 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       scored.sort((a, b) => b.s - a.s || a.i - b.i);
       base.items = scored.map(x => x.f).slice(0, limit);
     }
+  }
+  // آخر خطوة: أحدث كتاب دخل الكتالوج يبقى أول «أحدث الإضافات» مهما عمل
+  // polishLocal أو recentMatches أو volSort بعده.
+  if (!q && offset === 0 && liveNewestRow) {
+    const lid = Number(liveNewestRow.id);
+    base.items = [liveNewestRow].concat((base.items || []).filter(x => Number(x.id) !== lid)).slice(0, limit);
   }
   return base;
 }
