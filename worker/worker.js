@@ -520,6 +520,15 @@ async function totalLine() {
     return `\n📚 إجمالي المكتبة الآن: ${Number(m.files).toLocaleString('en-US')} كتاب`;
   } catch (e) { return ''; }
 }
+// لينك بوست في قناة: القنوات الرقمية (-100…) بتتفتح على t.me/c/<id بدون -100>/<msg>،
+// مش t.me/-100…/<msg> (ده لينك ميت).
+function postLink(channel, msg) {
+  const c = String(channel || '').trim(), m = Number(msg) || 0;
+  if (!c || !m) return '';
+  if (/^-100\d+$/.test(c)) return 'https://t.me/c/' + c.slice(4) + '/' + m;
+  if (/^\d+$/.test(c)) return 'https://t.me/c/' + c + '/' + m;
+  return 'https://t.me/' + c.replace(/^@/, '') + '/' + m;
+}
 function snapRowFile(r) {
   return { id: r[0], title: r[1], file_name: r[2], author: r[3], ext: r[4], size_bytes: r[5],
            channel: r[6], message_id: r[7], link: r[8], file_id: r[9], delivery: r[10], created_at: r[11] };
@@ -2249,11 +2258,12 @@ async function deliverFile(env, settings, chatId, file) {
       return rc;
     }
   }
-  if (file.link) {
+  if (file.link || (file.channel && file.message_id)) {
+    const lnk = file.link || postLink(file.channel, file.message_id);
     return tg(env, 'sendMessage', {
       chat_id: chatId,
       text: `📕 ${file.file_name || file.title}\n📎 ${file.ext ? file.ext.toUpperCase() + ' · ' : ''}${fmtSize(file.size_bytes)}${Number(file.size_bytes || 0) > 50 * 1024 * 1024 ? '\n\n⚠️ الملف أكبر من حد تليجرام للبوتات (٥٠ ميجا)، فبعتلك الرابط المباشر بدل الملف.' : ''}`,
-      reply_markup: { inline_keyboard: [[{ text: '⬇️ فتح الملف في القناة', url: file.link }]] },
+      reply_markup: { inline_keyboard: [[{ text: '⬇️ فتح الملف في القناة', url: lnk }]] },
     });
   }
   return tg(env, 'sendMessage', { chat_id: chatId, text: `تعذر تسليم: ${file.title}` });
@@ -4273,7 +4283,7 @@ async function handleApi(env, request, path, ctx2) {
     // الكتاب متخزّن كبوست في قناته (مفيش file_id في السنابشوت): التحميل المباشر
     // مش ممكن، والبوت هو اللي بيبعت الملف — نرجّع لينكات البوت والقناة.
     if (!row.file_id) {
-      const post = row.channel && row.msg ? ('https://t.me/' + row.channel + '/' + row.msg) : '';
+      const post = postLink(row.channel, row.msg || row.message_id);
       return json({ error: 'no_file', telegram: tgLink, post, message: 'الملف في قناته الأصلية — البوت بيبعته في المحادثة.' });
     }
     if (size > 20 * 1024 * 1024) return json({ error: 'too_big', size, telegram: tgLink, message: 'الملف أكبر من ٢٠ ميجا — التحميل المباشر مش متاح، افتحه من تليجرام.' });

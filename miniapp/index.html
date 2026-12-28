@@ -783,6 +783,9 @@ window.setFavFilter = function() {
 window.setExt = function(ext) { state.favOnly = false; state.ext = ext; doSearch(); };
 window.setTab = function(tab) {
   state.tab = tab;
+  // صفحة الكتاب كانت بتسرق الرندر: أي انتقال لتاب تاني لازم يقفل صفحة الكتاب
+  state.bookDetail = null;
+  state.audioBook = (tab === 'audio') ? state.audioBook : null;
   state.favOnly = (tab === 'favs');
   if (tab === 'audio') { state.audioBook = null; loadAudio(0); }
   else if (tab === 'favs') loadFavs();
@@ -1386,8 +1389,9 @@ function render() {
   if (state.isAdminView) return;
   saveView();
   const app = document.getElementById('app');
+  // التاب أولًا: صفحة الكتاب تظهر بس وهي في تاب البحث/المفضلة
   if (state.tab === 'dl') return renderHistory();
-  if (state.bookDetail) return renderBookDetail();
+  if (state.bookDetail && (state.tab === 'search' || state.tab === 'favs')) return renderBookDetail();
   if (state.tab === 'audio') return state.audioBook ? renderAudioBook() : renderAudioList();
 
   const title = (state.tab === 'favs' || state.favOnly) ? 'المفضلة' : (state.q ? 'نتائج البحث' : 'ماذا تريد أن تقرأ اليوم؟');
