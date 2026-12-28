@@ -235,6 +235,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 }
 .nav button .ic { font-size: 19px; }
 .theme-btn { background: rgba(255,255,255,.14); border: 0; color: var(--on-brand); border-radius: 10px; padding: 4px 10px; font-size: 15px; cursor: pointer; }
+.expand-btn { font-size: 11px; font-weight: 700; padding: 5px 8px; margin-inline-end: 6px; }
 .nav button.on { color: var(--brand-ink); font-weight: 700; }
 
 /* ---------- admin ---------- */
@@ -359,11 +360,22 @@ const API = 'https://islamic-library-bot.moharjb2.workers.dev'; // replaced at d
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 if (tg) {
   try { tg.ready(); } catch (e) {}
-  try { tg.expand(); } catch (e) {}
+  // مش بنعمل expand تلقائي: عشان الميني آب يفتح كورقة فوق الشات
+  // والشات يفضل شغال في الخلفية. التكبير بيبقى بزرار المستخدم.
+  try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(false); } catch (e) {}
   try { tg.setHeaderColor(cssVar('--brand')); } catch (e) {}
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
-const APP_VERSION = 'v20261228d';   // رقم واحد للنسخة، مكتوب في مكان واحد
+window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
+const APP_VERSION = 'v20261228e';   // رقم واحد للنسخة، مكتوب في مكان واحد
+// رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
+if (tg && tg.onEvent) {
+  try {
+    tg.onEvent('activated', () => {
+      api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
+    });
+  } catch (e) {}
+}
 const initData = (tg && tg.initData) ? tg.initData : (new URLSearchParams(location.search).get('init') || '');
 // من غير initData كل طلب بيرجع unauthorized: نقولها مرة واحدة بوضوح
 const NO_INIT = !initData;
@@ -791,6 +803,7 @@ if (NO_INIT) {
 function headerHtml(title, sub) {
   const dark = currentTheme() === 'dark';
   return `<div class="hero"><div class="top"><span>مكتبة الكتب</span>
+    <button class="theme-btn expand-btn" onclick="expandApp()" aria-label="تكبير">تكبير</button>
     <button class="theme-btn" onclick="toggleTheme()" aria-label="تبديل الوضع">${dark
       ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/></svg>'
       : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>'}</button></div>
