@@ -1626,7 +1626,9 @@ async function searchFilesDB(env, q, ext, offset, limit, includeAudio) {
      ORDER BY f.created_at DESC, f.id DESC LIMIT ? OFFSET ?`
   ).bind(...binds).all();
   const raw = rows.results || [];
-  const items = volSort(raw.filter(r => !junkRow(r)));
+  // بلا استعلام (أحدث الإضافات) الترتيب زمني بحت: volSort بيجمّع المجلدات
+  // فبيبعتر الأحدث ويحط كتاب قديم فوقه.
+  const items = nq ? volSort(raw.filter(r => !junkRow(r))) : raw.filter(r => !junkRow(r));
   const hasMore = items.length > limit || raw.length > items.length;
   return { items: items.slice(0, limit), hasMore };
 }
@@ -1789,7 +1791,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       all.sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
       // أحدث صف في D1 بيتثبّت أول القائمة مهما كان: القسم تراكمي والجديد فوق،
       // وممنوع أي شرط/تشابه عناوين يمنعه من الظهور.
-      const liveTop = (live.items || [])[0];
+      const liveTop = (live.items || []).slice().sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0))[0];
       if (liveTop) {
         const lid = Number(liveTop.id);
         const rest = all.filter(x => Number(x.id) !== lid);
