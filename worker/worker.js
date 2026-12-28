@@ -694,9 +694,11 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
   // volume-sorted BEFORE paging, so multi-volume books come out 1, 2, 3 ...
   // ascending across pages and displayed counts match the offsets the client
   // sends back.
-  const POOL_MAX = 150;
-  const CHUNK_FETCH_MAX = 16;
-  const SCAN_MAX = 9000;
+  // في وضع الـcursor محتاجين صفحة كاملة (per) بالظبط: سقف الشرائح الأعلى
+  // بيمنع الصفحات الناقصة لما مطابقات الكلمة متفرقة على شرائح كتير.
+  const POOL_MAX = afterId ? Math.max(60, limit) : 150;
+  const CHUNK_FETCH_MAX = afterId ? 40 : 16;
+  const SCAN_MAX = afterId ? 20000 : 9000;
   const BATCH = 60;
   // مع cursor بالـid بنمشي على cand المرتّبة بالـid (مش ordered بالصلة)،
   // وإلا الفهرس اللي بنحسب عليه مختلف عن اللي بنمشي عليه.
@@ -762,7 +764,9 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId) {
     if (spent) break;
     i += BATCH;
   }
-  let sortedAll = volSort(pool);
+  // في وضع الـcursor الترتيب هو ترتيب المشي نفسه (id تنازلي): volSort بيعيد
+  // ترتيب الصفحة فبيخلط حدودها.
+  let sortedAll = afterId ? pool : volSort(pool);
   let fuzzy = false;
   if (rawOffset === 0 && sortedAll.length < 5) {
     const filled = await fuzzyFill(q, sortedAll, ext, includeAudio, 10);
@@ -3784,7 +3788,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v55|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v56|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
