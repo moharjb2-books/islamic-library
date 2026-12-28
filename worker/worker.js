@@ -2265,6 +2265,24 @@ async function handleUpdate(env, update, ctx2) {
     // غلاف كتاب أضافه الأدمن: بعد ما يختار «بغلاف» يبعت الصورة هنا
     if (msg.photo && msg.chat.type === 'private' &&
         (isOwner(env, from.id) || (await isAdmin(env, settings, from.id)))) {
+      // غلاف كتاب صوتي (cva_): الغلاف يتخزن كـ file_id على audio_books
+      let aid = 0;
+      try {
+        const pa = JSON.parse(String(settings['cvpa_' + from.id] || '') || '{}');
+        aid = Number(pa && pa.id) || 0;
+      } catch (e) { aid = 0; }
+      if (aid) {
+        const pha = msg.photo[msg.photo.length - 1];
+        let okA = false;
+        try {
+          const ra = await env.DB.prepare('UPDATE audio_books SET cover_file_id = ? WHERE id = ?')
+            .bind(String(pha && pha.file_id || ''), aid).run();
+          okA = !!(ra && ra.success !== false);
+        } catch (e) { okA = false; }
+        await setSetting(env, 'cvpa_' + from.id, '');
+        await tg(env, 'sendMessage', { chat_id: chatId, text: okA ? '✅ حطيت الصورة غلاف للكتاب الصوتي.' : '⚠️ مقدرتش أحفظ الصورة كغلاف دلوقتي.' });
+        return;
+      }
       let pid = 0;
       try {
         const pend = JSON.parse(String(settings['cvp_' + from.id] || '') || '{}');
@@ -2719,6 +2737,25 @@ async function handleUpdate(env, update, ctx2) {
     const data = cb.data || '';
     const chatId = cb.message ? cb.message.chat.id : cb.from.id;
     const settings2 = await getSettings(env);
+    // غلاف الكتاب الصوتي: نفس السؤال لكن يتحفظ على audio_books
+    if (/^cvxa?_\d+$/.test(data)) {
+      const wantA = data.slice(0, 4) === 'cva_';
+      const bid = Number(data.split('_')[1]) || 0;
+      if (!isOwner(env, cb.from.id) && !(await isAdmin(env, settings2, cb.from.id))) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'للمشرف فقط', show_alert: true });
+        return;
+      }
+      if (wantA) {
+        await setSetting(env, 'cvpa_' + cb.from.id, JSON.stringify({ id: bid, at: Date.now() }));
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'ابعت صورة الغلاف' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🖼 ابعت صورة الغلاف دلوقتي (كصورة، مش كملف) وأنا أحطها للكتاب الصوتي.' });
+      } else {
+        await setSetting(env, 'cvpa_' + cb.from.id, '');
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ اتسجل الكتاب الصوتي بدون غلاف.' });
+      }
+      return;
+    }
     // غلاف الكتاب الجديد: «بغلاف» يفعّل انتظار الصورة، «بدون غلاف» يقفلها
     if (/^cvx?_\d+$/.test(data)) {
       const wantCover = data.slice(0, 3) === 'cv_';
@@ -4867,6 +4904,19 @@ async function ingestOwnerAudio(env, settings, chatId, msg) {
       ? `✅ تم إضافة الكتاب الصوتي «${title}»\n🎧 اتحفظ في ${where} ودخل الكتالوج.\n👤 ${author || 'بدون مؤلف'} · ${fmtSize(Number(doc.file_size) || 0)} · ${fmtDur(Number(doc.duration) || 0)}`
       : `⚠️ الملف اتحفظ في ${where} بس الكتالوج مش قبل التسجيل دلوقتي. هيتضاف في الجولة القادمة.`,
   });
+  // كل إضافة كتاب صوتي من الأدمن: نسأله بغلاف ولا بدون (طلب المالك 28 ديسمبر)
+  if (bookId) {
+    try {
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🖼 تحب الكتاب الصوتي ده يبقى له غلاف؟',
+        reply_markup: { inline_keyboard: [[
+          { text: '🖼 بغلاف', callback_data: 'cva_' + bookId },
+          { text: 'بدون غلاف', callback_data: 'cvxa_' + bookId },
+        ]] },
+      });
+    } catch (e) {}
+  }
 }
 
 async function storeChannel(env) {
