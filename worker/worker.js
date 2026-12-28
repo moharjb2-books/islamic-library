@@ -3787,7 +3787,11 @@ async function handleApi(env, request, path, ctx2) {
       .concat((kb2 || []).slice(0, cap).map(k2 => ({ title: k2.title, url: k2.pdf || k2.url, src: 'kb', kind: k2.kind || '', sizeMb: k2.pdfSize || 0 })));
     if (!q && off === 0 && ext === 'all') {
       const pin = await pinnedFile(env);
-      if (pin) local = [pin].concat(local.filter(f => f && f.id !== pin.id)).slice(0, Math.max(perPage, local.length + 1));
+      // المثبّت (كتاب مميز) بيفضل ظاهر، بس مش فوق أحدث كتاب: الجديد دايمًا أول واحد.
+      if (pin) {
+        const rest = local.filter(f => f && f.id !== pin.id);
+        local = (rest.length ? [rest[0], pin].concat(rest.slice(1)) : [pin]).slice(0, Math.max(perPage, local.length + 1));
+      }
     }
     local = dedupeRows(local);
     const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
