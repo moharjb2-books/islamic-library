@@ -4287,6 +4287,23 @@ async function handleApi(env, request, path, ctx2) {
       } catch (e) { return dbDown(); }
     }
 
+    // تصحيح عنوان كتاب (أو دفعة): الأدمن يبعت {id, title} أو {items:[{id,title}]}
+    if (path === '/api/admin/retitle' && request.method === 'POST') {
+      const list = Array.isArray(body.items) ? body.items : (body.id ? [{ id: body.id, title: body.title }] : []);
+      if (!list.length) return json({ error: 'bad request' }, 400);
+      let n = 0;
+      for (const it of list.slice(0, 200)) {
+        const id = Number(it.id) || 0;
+        const t = String(it.title || '').trim().slice(0, 300);
+        if (!id || t.length < 2) continue;
+        try {
+          const r = await env.DB.prepare('UPDATE files SET title = ?, title_norm = ? WHERE id = ?').bind(t, norm(t), id).run();
+          if (r && r.meta && r.meta.changes > 0) n++;
+        } catch (e) {}
+      }
+      return json({ ok: true, updated: n });
+    }
+
     if (path === '/api/admin/users') {
       if (snapOn && !snapMaybeProbe()) return json({ users: [], db_down: true, notice: ADMIN_DB_NOTICE });
       try {
