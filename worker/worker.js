@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228a';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228b';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2421,7 +2421,21 @@ async function handleUpdate(env, update, ctx2) {
       // dl_ because the same number exists in files (books) and audio_files,
       // so a shared audiobook used to deliver a different PDF book.
       if (param.startsWith('adl_')) {
-        const afid = parseInt(param.slice(4), 10);
+        // adl_<bookId>:<fileId> — معرّف فريد: أرقام الملفات بتتكرر بين الكتب،
+        // فالمشاركة لازم تحمل الكتاب كمان. adl_<fileId> القديم لسه شغال.
+        const spec = param.slice(4);
+        const pair = spec.match(/^(\d+)[:_](\d+)$/);
+        if (pair) {
+          const bId = parseInt(pair[1], 10), fId = parseInt(pair[2], 10);
+          const rowP = await audioFileInBook(env, bId, fId);
+          if (rowP) {
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '🎧 جاري إرسال الملف الصوتي:' });
+            return deliverAudio(env, settings, chatId, rowP);
+          }
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الملف الصوتي مش موجود دلوقتي.' });
+          return;
+        }
+        const afid = parseInt(spec, 10);
         if (Number.isFinite(afid) && afid > 0) {
           let arow = await kvAudioFile(env, afid);
           if (!arow && !(await kvAudioIndex(env))) {
@@ -3490,6 +3504,7 @@ async function handleApi(env, request, path, ctx2) {
     if (!user) return json({ error: 'unauthorized' }, 401);
     const aid = parseInt(body.file_id, 10);
     if (!aid) return json({ error: 'bad file_id' }, 400);
+    const bidIn = parseInt(body.book_id, 10) || 0;
     if (await bumpCounter('audiosend', user.id, 30)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
     }
@@ -3507,7 +3522,9 @@ async function handleApi(env, request, path, ctx2) {
         return json({ ok: Boolean(r && r.ok), copied, how: (r && r.delivered) || '', link: publicAudioFile(rowX).link });
       } catch (e) { return json({ ok: false }); }
     }
-    let row = await kvAudioFile(env, aid);
+    // لو العميل بعت الكتاب، الملف بيتحدد جوه الكتاب ده (الأرقام بتتكرر بين الكتب).
+    let row = bidIn ? await audioFileInBook(env, bidIn, aid) : null;
+    if (!row) row = await kvAudioFile(env, aid);
     if (!row && !(await kvAudioIndex(env))) {
       try { row = await env.DB.prepare('SELECT * FROM audio_files WHERE id = ?').bind(aid).first(); } catch (e) { row = null; }
     }
@@ -4196,6 +4213,29 @@ async function kvAudioBook(env, id) {
   const map = await kvAudioMap(env);
   if (map) for (const f of (bk.files || [])) { const st = map[String(f.id)]; if (st) f.store_msg = st; }
   return bk;
+}
+
+async function audioFileInBook(env, bookId, fileId) {
+  const bid = Number(bookId), fid = Number(fileId);
+  if (!bid || !fid) return null;
+  let files = [];
+  const xb = extraBook(bid);
+  if (xb) files = xb.files || [];
+  if (!files.length) {
+    const kb = await kvAudioBook(env, bid);
+    if (kb) files = kb.files || [];
+  }
+  if (!files.length) {
+    try {
+      const ofs = await env.DB.prepare('SELECT * FROM audio_files WHERE book_id = ? ORDER BY ord, id').bind(bid).all();
+      files = ofs.results || [];
+    } catch (e) { snapNote(); }
+  }
+  const f = files.find(x => Number(x.id) === fid);
+  if (!f) return null;
+  const map = await kvAudioMap(env);
+  const st = map && map[String(fid)];
+  return Object.assign({ book_id: bid }, f, st ? { store_msg: st } : {});
 }
 
 async function kvAudioFile(env, fid) {
