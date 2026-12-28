@@ -4070,6 +4070,14 @@ async function handleApi(env, request, path, ctx2) {
       } catch (e) { snapNote(); return dbDown(); }
       let lastSync = 0;
       try { lastSync = Number(settings['sync:last'] || 0) || 0; } catch (e) { lastSync = 0; }
+      // Fall back to the newest row in the catalog: it answers "when did a book
+      // last actually enter" even before the first marked sync.
+      let lastRow = 0;
+      try {
+        const lr = await withTimeout(env.DB.prepare('SELECT MAX(created_at) AS t FROM files').first(), 8000);
+        lastRow = Number(lr && lr.t) || 0;
+      } catch (e) { lastRow = 0; }
+      if (lastRow > lastSync) lastSync = lastRow;
       const out = {
         last_sync_at: lastSync,
         last_sync_iso: lastSync ? new Date(lastSync * 1000).toISOString() : '',
@@ -5338,7 +5346,7 @@ async function markSync(env) {
 let liveFilesCache = { at: 0, c: 0 };
 async function liveFilesCount(env) {
   if (liveFilesCache.c && Date.now() - liveFilesCache.at < 60 * 1000) return liveFilesCache.c;
-  const r = await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files').first(), 4000);
+  const r = await withTimeout(env.DB.prepare('SELECT COUNT(*) AS c FROM files').first(), 15000);
   const c = Number(r && r.c) || 0;
   if (c) liveFilesCache = { at: Date.now(), c };
   return c;
