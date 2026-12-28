@@ -1731,7 +1731,7 @@ async function smartSearch(env, text, perPage, audioAsked) {
   for (const cand of smartQueries(text)) {
     try {
       const r = await searchFiles(env, cand, 'all', 0, perPage, audioAsked);
-      const items = polishLocal(r.items, env.MAIN_CHANNEL);
+      const items = await dropDeleted(env, polishLocal(r.items, env.MAIN_CHANNEL));
       if (items.length) return { q: cand, items, hasMore: r.hasMore, next: r.next, counts: r.counts };
     } catch (e) {}
   }
@@ -2609,6 +2609,33 @@ async function handleUpdate(env, update, ctx2) {
       return;
     }
 
+    // حذف كتاب من الكتالوج برقمه: يعرض الاسم والقناة ويطلب تأكيد قبل الحذف
+    const delM = text.match(/^\/(?:del|delete|حذف)\s+(\d{1,9})$/);
+    if (delM) {
+      if (!(await isAdmin(env, settings, from.id))) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الحذف للمشرف فقط.' });
+        return;
+      }
+      const did = Number(delM[1]);
+      let row = null;
+      try { row = await getFileById(env, did); } catch (e) { row = null; }
+      if (!row) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب بالرقم ده في الكتالوج.' });
+        return;
+      }
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '⚠️ هتحذف من الكتالوج:\n📕 ' + String(row.title || '').slice(0, 120)
+          + '\n📡 القناة: ' + (String(row.channel || '') || '—')
+          + '\n🆔 ' + did
+          + '\n\nالملف نفسه هيفضل في قناته على تليجرام. متأكد؟',
+        reply_markup: { inline_keyboard: [[
+          { text: '🗑 أيوه امسحه', callback_data: 'delc_' + did },
+          { text: 'إلغاء', callback_data: 'delx_' + did },
+        ]] },
+      });
+      return;
+    }
     if (text === '/admin') {
       if (await isAdmin(env, settings, from.id)) {
         await tg(env, 'sendMessage', {
@@ -2740,6 +2767,37 @@ async function handleUpdate(env, update, ctx2) {
     const data = cb.data || '';
     const chatId = cb.message ? cb.message.chat.id : cb.from.id;
     const settings2 = await getSettings(env);
+    if (/^del[ckx]?_?\d+$/.test(data)) {
+      const did = Number(String(data).replace(/^del[ckx]_/, '')) || 0;
+      if (!isOwner(env, cb.from.id) && !(await isAdmin(env, settings2, cb.from.id))) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'للمشرف فقط', show_alert: true });
+        return;
+      }
+      if (String(data).startsWith('delx_')) {
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'اتلغى' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ ممسحتش حاجة.' });
+        return;
+      }
+      let row = null;
+      try { row = await getFileById(env, did); } catch (e) { row = null; }
+      let okDel = false;
+      try {
+        await ensureDeletedTable(env);
+        await env.DB.prepare('INSERT OR REPLACE INTO deleted_books(id, title, channel, by_user, at) VALUES(?,?,?,?,?)')
+          .bind(did, String((row && row.title) || ''), String((row && row.channel) || ''), cb.from.id, Math.floor(Date.now() / 1000)).run();
+        await env.DB.prepare('DELETE FROM files WHERE id = ?').bind(did).run();
+        okDel = true;
+      } catch (e) { okDel = false; }
+      delIdsCache = { at: 0, set: new Set() };
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: okDel ? 'اتحذف' : 'فشل' });
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: okDel
+          ? '🗑 اتحذف من الكتالوج: ' + String((row && row.title) || did).slice(0, 100) + '\n(رسالته في القناة زي ما هي، والسجل محفوظ)'
+          : '⚠️ مقدرتش أمسحه دلوقتي.',
+      });
+      return;
+    }
     // غلاف الكتاب الصوتي: نفس السؤال لكن يتحفظ على audio_books
     if (/^cvxa?_\d+$/.test(data)) {
       const wantA = data.slice(0, 4) === 'cva_';
@@ -2997,7 +3055,7 @@ async function handleUpdate(env, update, ctx2) {
       const perPage3 = parseInt(settings2.per_page, 10) || 10;
       const audioAsked3 = /(صوتي|صوت|مسموع|تلاوه|تلاوة|استماع|استمع|mp3|audio)/i.test(last.q);
       const { items: rawItems, hasMore, next: nextOff3 } = await searchFiles(env, last.q, 'all', off, perPage3, audioAsked3);
-      const items = polishLocal(rawItems, env.MAIN_CHANNEL);
+      const items = await dropDeleted(env, polishLocal(rawItems, env.MAIN_CHANNEL));
       // External sites appear only at the very end of paging.
       let extLastRows = [];
       if (!hasMore && !audioAsked3) {
@@ -4753,6 +4811,35 @@ async function coverTgPut(env, id, fileId) {
     return true;
   } catch (e) { coverTgErr = 'put:' + ((e && e.message) || e); return false; }
 }
+
+// ---------- admin: delete a book from the catalog ----------
+// The catalog row goes; the Telegram message in the channel never does. Every
+// delete is recorded so a mistake can be undone from the log.
+let delIdsCache = { at: 0, set: new Set() };
+async function ensureDeletedTable(env) {
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS deleted_books(id INTEGER PRIMARY KEY, title TEXT, channel TEXT, by_user INTEGER, at INTEGER)').run();
+    return true;
+  } catch (e) { return false; }
+}
+async function deletedIds(env) {
+  if (Date.now() - delIdsCache.at < 60000) return delIdsCache.set;
+  const set = new Set();
+  try {
+    await ensureDeletedTable(env);
+    const r = await env.DB.prepare('SELECT id FROM deleted_books').all();
+    for (const x of (r.results || [])) set.add(Number(x.id));
+  } catch (e) {}
+  delIdsCache = { at: Date.now(), set };
+  return set;
+}
+async function dropDeleted(env, items) {
+  if (!Array.isArray(items) || !items.length) return items;
+  const dead = await deletedIds(env);
+  if (!dead.size) return items;
+  return items.filter(it => !dead.has(Number(it && it.id)));
+}
+
 async function coverStoreFromPhoto(env, fileId, id) {
   // The photo is already on Telegram: keep only its file_id. No bytes are
   // copied anywhere, so this works even when the cover store is full.
