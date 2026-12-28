@@ -3830,7 +3830,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v66|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v67|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3874,7 +3874,11 @@ async function handleApi(env, request, path, ctx2) {
     // العدّاد مينفعش يبقى أقل من الكروت المعروضة: ده تناقض بيشوفه المستخدم.
     if (counts && typeof counts === 'object') {
       const shown = local.length;
-      const best = Math.max(Number(counts.all) || 0, Number(counts.total) || 0, shown);
+      // لو مفيش صفحات تانية، عدد النتائج = اللي ظاهر بالظبط. ولو فيه صفحات
+      // تانية، الرقم بيبقى تقديري (والواجهة بتخفيه لما capped).
+      const best = hasMore
+        ? Math.max(Number(counts.all) || 0, Number(counts.total) || 0, shown)
+        : shown;
       counts = { ...counts, all: best };
     }
     let suggestions = null;
