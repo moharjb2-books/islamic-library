@@ -3750,7 +3750,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v46|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v47|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3811,10 +3811,14 @@ async function handleApi(env, request, path, ctx2) {
         local = (rest.length ? [rest[0], pin].concat(rest.slice(1)) : [pin]).slice(0, Math.max(perPage, local.length + 1));
       }
     }
-    local = dedupeRows(local);
+    // التكرار: بالـid دايماً (رخيص ومبينقصش عدد الصفحة)، وبالعنوان على الصفحة
+    // الأولى بس — لو شيلنا عناصر من صفحة داخلية بيبقى فيه فراغ بين الصفحات
+    // والـnext بيقول رقم أكبر من اللي ظهر.
+    const byId = new Map();
+    for (const it of local) if (it && !byId.has(Number(it.id))) byId.set(Number(it.id), it);
+    local = [...byId.values()];
+    if (q && off === 0) local = dedupeRows(local);
     local = await applyTitleFixes(env, local);
-    // مرة أخيرة قبل العرض: أي كتاب مكرر بنفس العنوان بيتشال (البحث واللستة).
-    if (q) local = dedupeRows(local);
     const payload = { items: local.map(publicFile), hasMore, next: sr.next == null ? null : sr.next, counts, suggestions, external,
       query_used: usedQ !== q ? usedQ : undefined };
     if (ckey && local.length) {
