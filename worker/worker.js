@@ -1775,8 +1775,9 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       if (!base.items.length) {
         if (liveItems.length) return { items: liveItems, hasMore: live.hasMore, counts: await countExt(env, q).catch(() => null) };
       } else {
-        const since = Number(env.SNAP_MAX_ID || 0);
-        const fresh = since ? liveItems.filter(r => Number(r.id) > since) : [];
+        // مفيش فلترة بالـid: صف قديم اتصلح عنوانه (أو كان ناقص في السنابشوت)
+        // لازم يظهر برضه. التكرار بيتشال بمطابقة العنوان.
+        const fresh = liveItems;
         const have = new Set(base.items.map(x => titleKey(x.file_name || x.title)));
         const add = fresh.filter(r => !have.has(titleKey(r.file_name || r.title)));
         if (add.length) base.items = add.concat(base.items).slice(0, limit);
@@ -3749,7 +3750,7 @@ async function handleApi(env, request, path, ctx2) {
     // والكاش كان بيرجّع صفحة قديمة لدقيقة/نص ساعة.
     const nocache = url.searchParams.get('nocache') === '1';
     const ckey = (q && !nocache && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v45|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v46|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
