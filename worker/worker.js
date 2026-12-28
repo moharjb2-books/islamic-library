@@ -1869,6 +1869,9 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
   if (offset === 0 && !afterId) {
     // Same cleaning and same channel order for every caller (bot + app).
     base.items = polishLocal(base.items || [], env.MAIN_CHANNEL, base.fuzzy || !q);
+    // الصفحة ممنوع تنقص عن اللي رجّعه السنابشوت: إضافة «أحدث المطابقات» كانت
+    // بتزحم الصفحة فتقصّ نتائج كتالوج موجودة (٢٠ من ٣٠ ظاهرين).
+    const pageCount = (base.items || []).length;
     const seen = new Set((base.items || []).map(f => f.id));
     const fresh = recentMatches(q, ext, limit).filter(f => !seen.has(f.id));
     if (fresh.length) base.items = fresh.concat(base.items || []).slice(0, Math.max(limit * 2, fresh.length));
@@ -1885,7 +1888,7 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
       };
       const scored = base.items.map((f, i) => ({ f, i, s: score(f) }));
       scored.sort((a, b) => b.s - a.s || a.i - b.i);
-      base.items = scored.map(x => x.f).slice(0, limit);
+      base.items = scored.map(x => x.f).slice(0, Math.max(limit, pageCount));
     }
   }
   // آخر خطوة: أحدث كتاب دخل الكتالوج يبقى أول «أحدث الإضافات» مهما عمل
@@ -3406,6 +3409,15 @@ async function ingestAllowed(env, channel) {
 }
 
 async function upsertFile(env, f) {
+  // صف بلا رسالة مصدر (message_id = 0) ممنوع يدهس صف موجود بنفس العنوان:
+  // ده كان بيخلي رفع تاني بنفس الاسم يكتب فوق كتاب قديم ويضيّع رابطه.
+  if (!Number(f.message_id || 0)) {
+    try {
+      const ex = await env.DB.prepare('SELECT id FROM files WHERE channel = ? AND title_norm = ? LIMIT 1')
+        .bind(String(f.channel || ''), norm(f.title || '')).first();
+      if (ex) return { skipped: true, id: ex.id };
+    } catch (e) { snapNote(); }
+  }
   if (!(await ingestAllowed(env, f.channel))) {
     // مش قناة معتمدة: يتحفظ للمراجعة. لو حتى الحفظ فشل، بنرمي خطأ عشان
     // المستدعي يعرف إن الملف ماوصلش (مفيش فقدان صامت).
@@ -3869,7 +3881,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v74|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v76|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
