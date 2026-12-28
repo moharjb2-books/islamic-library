@@ -367,7 +367,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 window.expandApp = function() { try { tg && tg.expand && tg.expand(); } catch (e) {} };
-const APP_VERSION = 'v20261228f';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v20261228g';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
 if (tg && tg.onEvent) {
   try {
@@ -530,7 +530,7 @@ function cardHtml(f) {
   const isFav = !!state.favs[f.id];
   const btn = f.deliverable
     ? `<button class="dl" onclick="download(${f.id}, true)">تحميل</button>`
-    : `<button class="dl link" onclick="openExtLib('https://t.me/ISLAMIC_BOOKS_LIBRbot?startapp=dl_${f.id}')">فتح في البوت</button>`;
+    : `<button class="dl link" onclick="openExtLib('https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_${f.id}')">فتح في البوت</button>`;
   const kind = String(f.ext || 'ملف').toUpperCase();
   return `<div class="card">
     <div class="info">
@@ -581,7 +581,7 @@ window.shareAudioBook = async function(id, fileId) {
   // معرّف فريد: book_id:file_id — أرقام الملفات بتتكرر بين الكتب
   // تليجرام بيسمح في start param بحروف وأرقام و _ - بس (مفيش نقطتين)،
   // فالفاصل بين الكتاب والملف بيبقى _
-  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?startapp=adl_' + (fid ? (id + '_' + fid) : id);
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=adl_' + (fid ? (id + '_' + fid) : id);
   // داخل تليجرام ويب navigator.share بيرجع بلا نتيجة أحيانًا: ننسخ الأول
   // ونقول للمستخدم، وبعدها نجرّب شيت المشاركة لو موجود.
   let copied = false;
@@ -593,7 +593,7 @@ window.shareAudioBook = async function(id, fileId) {
 window.shareBook = async function(id) {
   const f = state.items.find(x => x.id === id) || (state.adminItems || []).find(x => x.id === id);
   const title = (f && f.title) || 'كتاب من المكتبة الإسلامية الشاملة';
-  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?startapp=book_' + id;
+  const url = 'https://t.me/ISLAMIC_BOOKS_LIBRbot?start=book_' + id;
   const text = title + '\n' + url;
   if (navigator.share) {
     try { await navigator.share({ title: title, text: text, url: url }); return; }
