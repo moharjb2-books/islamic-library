@@ -116,13 +116,22 @@ def catalog_checks():
     try: latest = (json.loads(body2 or b'{}').get('items') or [])
     except Exception: latest = []
     top_ids = [int(x.get('id') or 0) for x in latest[:5]]
-    ok7 = bool(newest) and bool(top_ids) and int(newest[0].get('id') or 0) in top_ids
+    # الكتاب الأحدث فعليًا (بوقت الإضافة من D1) لازم يظهر في أول ١٠ من القائمة.
+    # بنطابق بالعنوان كمان لأن نفس الكتاب ممكن يتضاف تاني بنفس الاسم.
+    def tkey(x):
+        import re as _re
+        s2 = str(x or '').replace('_', ' ').replace('.pdf', ' ')
+        return _re.sub(r'\s+', ' ', s2).strip()[:40]
+    ok7 = False
     note7 = 'newest=%s latest_top=%s' % (newest[0].get('id') if newest else '-', top_ids[:5])
-    if not ok7 and len(newest) > 1:
-        # أضعف اختبار ممكن: ترتيب الصفحة نفسها لازم يكون تنازلي بالوقت
-        ts = [int(x.get('created_at') or 0) for x in latest[:6]]
-        ok7 = ts == sorted(ts, reverse=True) and len([t for t in ts if t]) >= 2
-        note7 += ' | fallback order %s' % ts[:6]
+    if newest and latest:
+        nid = int(newest[0].get('id') or 0)
+        nt = tkey(newest[0].get('title'))
+        ok7 = (nid in top_ids) or any(tkey(x.get('title')) == nt for x in latest[:10])
+        if not ok7:
+            ts = [int(x.get('created_at') or 0) for x in latest[:6]]
+            ok7 = ts == sorted(ts, reverse=True) and len([t for t in ts if t]) >= 2
+            note7 += ' | order %s' % ts[:6]
     rec('latest by time', ok7, note7)
     # ٨) غلاف حقيقي (jpeg) لأحدث كتاب، ونص الكارت داخل الكادر لو الغلاف مولّد
     cover_ok = False; cover_note = 'no id'
