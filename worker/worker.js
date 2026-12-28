@@ -3907,7 +3907,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v85|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v86|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3980,6 +3980,12 @@ async function handleApi(env, request, path, ctx2) {
     local = await applyTitleFixes(env, local);
     // الكتب المحذوفة (/del) ممنوع تظهر أو تتحمّل: الفلترة على مسار العرض نفسه.
     try { local = await dropDeleted(env, local); } catch (e) {}
+    // فلتر النسخ المكررة بيتطبق كمان على أي صف دخل من مسار تاني (الدمج الحيّ
+    // أو fuzzy)، مش على مسار السنابشوت بس.
+    try {
+      const hid = await hiddenTable();
+      if (hid.length) local = local.filter(x => !idHidden(hid, Number(x && x.id)));
+    } catch (e) {}
     // العدّاد لازم يتحسب بعد إزالة التكرار (اللي بيحصل فوق بعد حساب العدّاد)،
     // وإلا بيعدّ صفوف مش ظاهرة للمستخدم.
     if (counts && typeof counts === 'object') counts = { ...counts, all: Math.max(Number(counts.all) || 0, local.length) };
