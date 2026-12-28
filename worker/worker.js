@@ -1839,7 +1839,8 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
       const top = await withTimeout(env.DB.prepare(
         'SELECT id, title, title_norm, file_name, author, author_norm, ext, size_bytes, channel, message_id, created_at FROM files ORDER BY created_at DESC, id DESC LIMIT 5'
       ).all(), 5000);
-      const rows = (top.results || []).filter(r => !junkRow(r));
+      const rows = (top.results || []);
+      // بلا فلترة: أي صف دخل الكتالوج دلوقتي هو أحدث إضافة، والقسم تراكمي.
       if (rows.length) liveNewestRow = rows[0];
     } catch (e) {}
   }
