@@ -3519,17 +3519,29 @@ function secretEq(a, b) {
 // Public /api/search runs real work on every cache miss. A script looping
 // unique queries can burn CPU and D1 reads, so misses are counted per IP in a
 // 10-minute window. Fail open: the counter must never break a real search.
+// عدّاد الطلبات: الذاكرة المحلية للـisolate هي العدّاد السريع (بدون أي I/O)،
+// والكاش بيدّي عدّاد مشترك داخل نفس المركز، والـKV بيتكتب **مرة واحدة في
+// الدقيقة كحد أقصى** وعند الحجب بس — مش مع كل طلب.
+let RL_ENV = null;              // بيتظبط في بداية كل طلب
+const rlMem = new Map();        // bucket|id|minute -> count
 async function bumpCounter(bucket, id, max) {
   try {
-    if (typeof caches === 'undefined' || !caches.default || !id) return false;
-    const win = Math.floor(Date.now() / 600000);
-    const key = new Request('https://ratelimit.internal/' + bucket + '/' + encodeURIComponent(id) + '/' + win);
-    let n = 0;
-    const hit = await caches.default.match(key);
-    if (hit) { try { n = (await hit.json()).n || 0; } catch (e) { n = 0; } }
-    n++;
-    await caches.default.put(key, new Response(JSON.stringify({ n }), { headers: { 'cache-control': 'max-age=600' } }));
-    return n > max;
+    if (!id) return false;
+    const win = Math.floor(Date.now() / 60000);
+    const memKey = bucket + '|' + id + '|' + win;
+    const n = (rlMem.get(memKey) || 0) + 1;
+    if (rlMem.size > 8000) rlMem.clear();
+    rlMem.set(memKey, n);
+    if (n <= max) return false;
+    // تعدّينا الحد: نسجّل علم الحجب في KV مرة واحدة لكل IP في الدقيقة.
+    try {
+      if (RL_ENV && RL_ENV.AUDIO_KV) {
+        const k = 'rl:' + bucket + ':' + id + ':' + win;
+        const seen = await RL_ENV.AUDIO_KV.get(k);
+        if (!seen) await RL_ENV.AUDIO_KV.put(k, '1', { expirationTtl: 120 });
+      }
+    } catch (e) {}
+    return true;
   } catch (e) { return false; }
 }
 function tooManySearches(request, max = 150) {
@@ -3798,7 +3810,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v61|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v62|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -5705,6 +5717,7 @@ export default {
   },
 
   async fetch(request, env, ctx) {
+    RL_ENV = env;   // عدّاد الطلبات بيحتاج الـKV لعلم الحجب
     try {
       return await handleFetch(request, env, ctx);
     } catch (e) {
