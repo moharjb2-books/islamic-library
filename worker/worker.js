@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228v';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228w';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -5495,11 +5495,6 @@ async function handleFetch(request, env, ctx) {
       return new Response(r.body, { headers: { 'content-type': 'application/json' } });
     }
 
-    if (path.startsWith('/ingest')) return handleIngest(env, request);
-
-
-    if (path.startsWith('/f/')) return handleFileStream(env, request);
-
     if (path === '/ingest/cover-size') {
       const url1 = new URL(request.url);
       if (url1.searchParams.get('key') !== env.INGEST_SECRET) return json({ error: 'nope' }, 403);
@@ -5508,6 +5503,11 @@ async function handleFetch(request, env, ctx) {
       const r = await stub.fetch('https://fav/size');
       return new Response(r.body, { headers: { 'content-type': 'application/json' } });
     }
+
+    if (path.startsWith('/ingest')) return handleIngest(env, request);
+
+
+    if (path.startsWith('/f/')) return handleFileStream(env, request);
 
     if (path.startsWith('/api/')) return handleApi(env, request, path, ctx);
 
