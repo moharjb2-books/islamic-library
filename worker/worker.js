@@ -4194,6 +4194,8 @@ async function handleApi(env, request, path, ctx2) {
       } catch (e) { return json({ ok: false, copied: false, link }); }
     }
     try { row = await getFileById(env, fid); } catch (e) { row = null; }
+    // D1 واقعة؟ الكتاب موجود في السنابشوت الثابت (القناة + رقم الرسالة) — صفر D1.
+    if (!row) { try { row = await snapGetFileById(fid); } catch (e) { row = null; } }
     if (!row) return json({ error: 'not_found' }, 404);
     try {
       const r = await deliverFile(env, settings, user.id, row);
