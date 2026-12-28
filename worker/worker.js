@@ -777,28 +777,13 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   const more = stopPos < total && stopPos < SCAN_MAX + startPos + 1 && !fuzzy;
   let next = null;
   const pageRows = sortedAll.slice(offset, offset + limit);
-  if (pageRows.length) {
-    // المؤشر الجديد = آخر id ظهر في الصفحة
-    // المؤشر = أصغر id ظهر في الصفحة، مش آخر عنصر بعد إعادة الترتيب: الترتيب
-    // داخل الصفحة (volSort/الصلة) بيخلي آخر عنصر مش أصغر id، فالصفحة اللي بعدها
-    // كانت بترجع صفوف ظهرت خلاص.
-    let minId = null;
-    for (const r of pageRows) { const v = Number(r.id) || 0; if (v && (minId === null || v < minId)) minId = v; }
-    if (minId && (offset + limit < sortedAll.length || more)) next = minId;
-  }
+  // إزاحة متسقة: next = الـoffset اللي بعد آخر عنصر رجع فعلًا. الواجهة المنشورة
+  // بتتعامل مع next كـoffset، فأي cursor بالـid بيكسرها ويقفز لمكان عشوائي.
+  if (pageRows.length && (offset + limit < sortedAll.length || more)) next = rawOffset + pageRows.length;
   const hasMore = next !== null;
-  // العدّاد لازم يعبّر عن كل المطابقات مش عن الشريحة اللي اتفحصت في الصفحة دي،
-  // وإلا بيطلع أقل من عدد الكروت نفسها.
-  // العدّاد = النتائج الفعلية القابلة للعرض بعد التنقية وإزالة التكرار، مش عدد
-  // صفوف المطابقة الخام (اللي بيعدّ المكرر والمهمل فيطلع أكبر من اللي بيشوفه المستخدم).
-  // ولما كل المطابقات اتفحصت، بنشيل نفس تكرار العناوين اللي العرض بيشيله
-  // فالعدّاد يساوي عدد الكروت بالظبط.
-  // نفس تنقية العرض (junk + تكرار العناوين) بتتطبق على العدّاد كمان، وإلا
-  // بيطلع أكبر من عدد الكروت اللي المستخدم بيشوفها.
-  let counted = dedupeRows(sortedAll);
-  if (!more) { try { counted = polishLocal(counted, env && env.MAIN_CHANNEL, false); } catch (e) {} }
-  const allCount = more ? sortedAll.length : counted.length;
-  return { items: sortedAll.slice(offset, offset + limit), hasMore, next,
+  // العدّاد = كل المطابقات في الفهرس، مش حجم الشريحة اللي اتفحصت في الصفحة دي.
+  const allCount = Math.max(sortedAll.length, Array.isArray(cand) ? cand.length : 0);
+  return { items: pageRows, hasMore, next,
            counts: { all: allCount, capped: more, total: allCount }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
@@ -3881,7 +3866,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v76|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v77|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3927,9 +3912,7 @@ async function handleApi(env, request, path, ctx2) {
       const shown = local.length;
       // لو مفيش صفحات تانية، عدد النتائج = اللي ظاهر بالظبط. ولو فيه صفحات
       // تانية، الرقم بيبقى تقديري (والواجهة بتخفيه لما capped).
-      const best = hasMore
-        ? Math.max(Number(counts.all) || 0, Number(counts.total) || 0, shown)
-        : shown;
+      const best = Math.max(Number(counts.all) || 0, Number(counts.total) || 0, shown);
       counts = { ...counts, all: best };
     }
     let suggestions = null;
@@ -3958,7 +3941,7 @@ async function handleApi(env, request, path, ctx2) {
     try { local = await dropDeleted(env, local); } catch (e) {}
     // العدّاد لازم يتحسب بعد إزالة التكرار (اللي بيحصل فوق بعد حساب العدّاد)،
     // وإلا بيعدّ صفوف مش ظاهرة للمستخدم.
-    if (counts && typeof counts === 'object' && !hasMore) counts = { ...counts, all: local.length };
+    if (counts && typeof counts === 'object') counts = { ...counts, all: Math.max(Number(counts.all) || 0, local.length) };
     // الصفحة اللي رجعت أقل من المطلوب لازم الـnext بتاعها يبدأ بعد آخر عنصر
     // ظهر فعلاً، مش بعد حد الصفحة — وإلا بتضيع نتائج بين الصفحتين.
     let nextOut = sr.next == null ? null : sr.next;
