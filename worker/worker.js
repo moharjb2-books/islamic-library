@@ -3442,6 +3442,9 @@ function dedupeKeyOf(row) {
   return clean + '|' + sz;
 }
 function dedupeRows(rows) {
+  // موقوف مؤقتًا: المطابقة بالاسم+الحجم مش إثبات إنها نفس الطبعة.
+  // كل الصفوف تظهر لحد ما يتثبت التطابق بالـdocument id.
+  return rows || [];
   const seen = new Set();
   const out = [];
   for (const r of rows || []) {
@@ -3461,7 +3464,7 @@ async function handleApi(env, request, path, ctx2) {
     // Count what the user can actually reach: the full snapshot catalog.
     try {
       const meta = await snapMeta();
-      if (meta && meta.files) return json({ files: Math.max(0, meta.files - DEDUPE_REMOVED), channels: meta.channels || 0, snapshot: true, deduped: true });
+      if (meta && meta.files) return json({ files: meta.files, channels: meta.channels || 0, snapshot: true, deduped: false });
     } catch (e) {}
     try {
       const files = { c: await d1FilesCount(env) };
