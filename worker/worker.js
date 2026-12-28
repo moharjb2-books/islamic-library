@@ -614,6 +614,30 @@ async function fuzzyFill(q, pool, ext, includeAudio, want) {
   }
   return out;
 }
+// نسخ مكررة مخفية: أثناء بناء السنابشوت بيتحسب لكل مجموعة (عنوان+حجم) صف واحد
+// ممثّل، والباقي بيتكتب في /hidden.bin (أرقام id مرتبة، ٤ بايت للرقم). الفلترة
+// بتحصل هنا قبل تقطيع الصفحة، فالتكرار بالعنوان مابيظهرش حتى بين صفحات مختلفة.
+let hiddenIds = null;
+async function hiddenTable() {
+  if (hiddenIds) return hiddenIds;
+  try {
+    const url = SNAP_BASE + '/hidden.bin' + (snapVer ? '?v=' + snapVer : '');
+    const r = await fetch(url, { cf: { cacheEverything: true, cacheTtl: 86400 }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('hidden ' + r.status);
+    hiddenIds = new Int32Array(await r.arrayBuffer());
+  } catch (e) { hiddenIds = new Int32Array(0); }
+  return hiddenIds;
+}
+function idHidden(arr, id) {
+  let lo = 0, hi = arr.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    const v = arr[m];
+    if (v === id) return true;
+    if (v < id) lo = m + 1; else hi = m - 1;
+  }
+  return false;
+}
 async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) {
   // إزاحة واحدة بسيطة: rawOffset هو موضع البداية في قائمة المطابقات، والصفحة
   // بتاخد limit صف من عنده. مفيش نوافذ ولا cursor بالـid — الاتنين كانوا بيعملوا
@@ -705,6 +729,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   const seq = afterId ? null : ordered;
   const total = seq ? seq.length : cand.length;
   const gAt = k => (seq ? seq[k] : cand[total - 1 - k]);
+  const hidden = await hiddenTable();
   const pool = [];
   let lastPos = -1;   // موضع آخر صف دخل الصفحة في قائمة المطابقات
   const posOf = new Map();   // id -> موضعه في قائمة المطابقات
@@ -758,6 +783,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
       if (!extFilterOk(r[4], ext, includeAudio)) continue;
       const row = snapRowFile(r);
       if (junkRow(row)) continue;
+      if (hidden.length && idHidden(hidden, Number(row.id))) continue;
       const key = titleKey(row.file_name || row.title) || String(row.id);
       if (seenT.has(key)) continue;
       seenT.add(key);
@@ -3881,7 +3907,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v83|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v84|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
