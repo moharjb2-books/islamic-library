@@ -707,6 +707,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   const gAt = k => (seq ? seq[k] : cand[total - 1 - k]);
   const pool = [];
   let lastPos = -1;   // موضع آخر صف دخل الصفحة في قائمة المطابقات
+  const posOf = new Map();   // id -> موضعه في قائمة المطابقات
   const seenT = new Set();
   const touched = new Set();  // chunk indexes this query is allowed to read
   // keyset: العميل بيبعت آخر id شافه، وبنبدأ المشي من عنده بالظبط — مفيش
@@ -762,6 +763,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
       seenT.add(key);
       pool.push(row);
       lastPos = k;
+      posOf.set(Number(row.id), k);
     }
     if (spent) break;
     i += BATCH;
@@ -785,7 +787,13 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // إزاحة متسقة: next = موضع آخر عنصر رجع + ١.
   // next = الموضع اللي بعده في قائمة المطابقات، مش عدد الصفوف: الصفوف المفلترة
   // (junk/مكرر) بتخلي العدّ مختلف، وده كان بيسبب تراكب بين الصفحات.
-  if (pageRows.length && (pageRows.length >= limit || more)) next = (lastPos >= 0 ? lastPos + 1 : scanFrom + pageRows.length);
+  if (pageRows.length && (pageRows.length >= limit || more)) {
+    // next = موضع آخر صف تسلّم فعلًا + ١: كل اللي قبله إما اتسلّم أو اترفض
+    // (junk/مكرر)، فمفيش فجوة ومفيش تكرار.
+    const lastId = Number(pageRows[pageRows.length - 1].id);
+    const lp = posOf.has(lastId) ? posOf.get(lastId) : lastPos;
+    next = (lp >= 0 ? lp + 1 : scanFrom + pageRows.length);
+  }
   if (!more && pageRows.length < limit) next = null;
   const hasMore = next !== null;
   // العدّاد = كل المطابقات في الفهرس، مش حجم الشريحة اللي اتفحصت في الصفحة دي.
@@ -3873,7 +3881,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v81|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v82|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
