@@ -3556,7 +3556,12 @@ async function handleApi(env, request, path, ctx2) {
       // public number and the admin number can never disagree again.
       // The snapshot meta answers from two different Pages builds depending on
       // which one the edge serves, and one of them is a partial (D1-sized) copy.
-      // Take the largest catalog it reports, then add the books bundled here.
+      // Take the largest catalog it reports, add the books bundled here, and
+      // keep the last good total in the Cache API so a bad round cannot make
+      // the public number jump backwards.
+      const CK = new Request('https://statscache.internal/files-total-v2');
+      let cached = 0;
+      try { const hit = await caches.default.match(CK); if (hit) cached = Number(await hit.text()) || 0; } catch (e) {}
       let base = 0;
       for (let i = 0; i < 3; i++) {
         try {
@@ -3567,7 +3572,14 @@ async function handleApi(env, request, path, ctx2) {
         if (base >= 100000) break;
       }
       const bundled = Array.isArray(RECENT_FILES) ? RECENT_FILES.length : 0;
-      const files = base + bundled;
+      let files = base + bundled;
+      if (files >= 100000) {
+        try {
+          await caches.default.put(CK, new Response(String(files), { headers: { 'cache-control': 'max-age=900' } }));
+        } catch (e) {}
+      } else if (cached) {
+        files = cached;
+      }
       let channels = 0;
       try {
         const ch = await env.DB.prepare('SELECT COUNT(*) AS c FROM channels WHERE active = 1').first();
