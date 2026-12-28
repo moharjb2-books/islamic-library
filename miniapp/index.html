@@ -431,7 +431,14 @@ async function api(path, opts = {}) {
   try {
     const r = await fetch(API + path, opts);
     clearTimeout(tmr);
-    return await r.json();
+    let body = null;
+    try { body = await r.json(); } catch (e) { body = null; }
+    if (!r.ok) {
+      // 4xx/5xx مش «شبكة مقطوعة»: نرجّع رسالة حقيقية عشان المستخدم يعرف.
+      const msg = (body && (body.message || body.error)) || ('خطأ ' + r.status);
+      return { error: 'http_' + r.status, status: r.status, message: msg, ...(body || {}) };
+    }
+    return body || {};
   } catch (e) {
     clearTimeout(tmr);
     // لو الطلب فشل ومعانا هيدر مخصص، جرّب تاني من غيره (الـinit في الـquery):
@@ -630,13 +637,14 @@ window.download = async function(id, direct) {
   if (window.__dlBusy[busyKey]) return;
   window.__dlBusy[busyKey] = true;
   try {
-    // الافتراضي: افتح البوت وابعت الكتاب (دوسة واحدة، وشغالة لأول مرة كمان)
-    if (window.openInBot('book', id)) { saveHistory(id, f, 'book'); return; }
-    // على المتصفح (مفيش تليجرام): نبعت الملف للمحادثة من غير ما نخرج
+    // الإرسال من السيرفر أولًا: ده اللي بيضمن إن الملف وصل فعلًا. فتح البوت
+    // مجرد ما بيفتح المحادثة، ومش دليل إن حاجة اتبعتت.
     toast('بنبعت الملف للمحادثة…');
     const r = await api('/api/send', { method: 'POST', data: { file_id: id }, timeout: 60000 });
-    if (r && r.error) toast(r.message || 'تعذّر الإرسال، جرّب تاني.');
-    else { toast('الملف اتبعت في محادثة البوت 📤'); saveHistory(id, f, 'book'); }
+    if (r && !r.error) { toast('الملف اتبعت في محادثة البوت 📤'); saveHistory(id, f, 'book'); return; }
+    // لو السيرفر فشل: نفتح البوت كبديل (هو اللي بيبعت هناك)
+    if (window.openInBot('book', id)) { toast('بنفتح البوت — الملف هيوصلك في المحادثة'); saveHistory(id, f, 'book'); return; }
+    toast((r && r.message) || 'تعذّر الإرسال، جرّب تاني.');
   } catch (e) {
     toast('تعذّر التحميل، جرّب تاني.');
   } finally { delete window.__dlBusy[busyKey]; }
@@ -789,7 +797,10 @@ async function loadMore() {
   const r = await api(`/api/search?q=${encodeURIComponent(state.q)}&ext=${state.ext}&per=50&off=${state.next != null ? state.next : state.items.length}`);
   state.loadingMore = false;
   if (r.error) { if (btn) { btn.disabled = false; btn.textContent = 'عرض المزيد ⬇'; } return toast(r.message || 'تعذّر التحميل'); }
-  state.items = state.items.concat(r.items || []);
+  const more = r.items || [];
+  // صفحة فاضية = خلاص، وإلا الزرار بيلف على نفسه (كان بيعمل نفس الطلب للأبد)
+  if (!more.length) { state.hasMore = false; state.next = null; toast('لا مزيد من النتائج'); if (document.getElementById('results')) updateSearchResults(); return; }
+  state.items = state.items.concat(more);
   state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null;
   state.external = r.external || null;
   if (document.getElementById('results')) updateSearchResults(); else render();
@@ -842,7 +853,11 @@ async function loadFavs() {
   // إعادة الرسم بتقطع التمرير: نحفظ الموضع ونرجّعه بعد render
   const keepY = window.scrollY || 0;
   const r = await api('/api/favs');
-  if (r && r.error) toast(r.message || 'تعذّر تحميل المفضلة');
+  if (r && r.error) {
+    // فشل الشبكة مايمسحش المفضلة من الشاشة: بنسيب اللي معانا ونبلّغ بس.
+    toast(r.message || 'تعذّر تحميل المفضلة — اللي عندك محفوظ');
+    if (state.items && state.items.length) { render(); return; }
+  }
   // /api/favs returns the stored title (file name included); show it like the
   // search list does: no extension, underscores as spaces.
   state.items = (r.items || []).map(f => ({ ...f, title: String(f.title || '').replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ') })); state.counts = null; state.hasMore = false; state.suggestions = null; state.external = null;
