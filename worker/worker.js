@@ -715,9 +715,14 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // sends back.
   // في وضع الـcursor محتاجين صفحة كاملة (per) بالظبط: سقف الشرائح الأعلى
   // بيمنع الصفحات الناقصة لما مطابقات الكلمة متفرقة على شرائح كتير.
-  const POOL_MAX = afterId ? Math.max(60, limit) : 150;
-  const CHUNK_FETCH_MAX = afterId ? 40 : 16;
-  const SCAN_MAX = afterId ? 20000 : 9000;
+  // العدّاد لازم يبقى ثابت لنفس البحث: بنحسبه مرة واحدة على الصفحة الأولى
+  // بميزانية أوسع ونخزّنه، وباقي الصفحات بتقراه. الصفحات نفسها بتفضل
+  // بميزانية صغيرة عشان ترد بسرعة.
+  const countKey = 'cnt:' + norm(q) + '|' + (ext || '') + '|' + (includeAudio ? 1 : 0) + '|' + limit;
+  const firstPage = !afterId && rawOffset === 0;
+  const POOL_MAX = afterId ? Math.max(60, limit) : (firstPage ? 4000 : 150);
+  const CHUNK_FETCH_MAX = afterId ? 40 : (firstPage ? 120 : 16);
+  const SCAN_MAX = afterId ? 20000 : (firstPage ? 60000 : 9000);
   const BATCH = 60;
   // مع cursor بالـid بنمشي على cand المرتّبة بالـid (مش ordered بالصلة)،
   // وإلا الفهرس اللي بنحسب عليه مختلف عن اللي بنمشي عليه.
@@ -831,9 +836,21 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   // لو النافذة اتقصّت (POOL_MAX/SCAN_MAX) بنقول capped فالواجهة تخفي الرقم
   // بدل ما تعرض رقم غلط.
   const clipped = more || sortedAll.length >= POOL_MAX || stopPos < total;
-  const allCount = sortedAll.length;
+  let allCount = sortedAll.length;
+  let cachedCount = null;
+  try {
+    const ck2 = new Request('https://cntcache.internal/' + encodeURIComponent(countKey));
+    if (firstPage) {
+      // أول صفحة: الرقم ده هو المرجع لباقي الصفحات (٦٠ ثانية)
+      try { await caches.default.put(ck2, new Response(String(allCount), { headers: { 'cache-control': 'max-age=600' } })); } catch (e) {}
+    } else {
+      const hit = await caches.default.match(ck2).catch(() => null);
+      if (hit) { cachedCount = Number(await hit.text()); if (Number.isFinite(cachedCount)) allCount = cachedCount; }
+    }
+  } catch (e) {}
+  const finalCapped = cachedCount === null ? clipped : (clipped && cachedCount === null);
   return { items: pageRows, hasMore, next,
-           counts: { all: allCount, capped: clipped, total: allCount }, fuzzy };
+           counts: { all: allCount, capped: cachedCount === null ? clipped : false, total: allCount }, fuzzy };
 }
 // Volume-aware ordering: parts of one book (same opening words, differing only
 // in a volume number) come out 1, 2, 3 ... ascending instead of whatever order
