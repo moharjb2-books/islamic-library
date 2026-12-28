@@ -5,7 +5,7 @@
 // ADMIN_SETUP_CODE. Vars: MINIAPP_URL, BOT_USERNAME, MAIN_CHANNEL.
 // Bump on every Mini App change: Telegram's WebView caches pages per URL,
 // so the web_app links carry ?v= to force a fresh load after each deploy.
-const APP_VERSION = '20261228g';   // لازم يساوي نسخة الميني آب (كاش-باستر)
+const APP_VERSION = '20261228h';   // لازم يساوي نسخة الميني آب (كاش-باستر)
 function miniUrl(env, extra) {
   return env.MINIAPP_URL + '?v=' + APP_VERSION + (extra ? '&' + extra : '');
 }
@@ -2510,6 +2510,8 @@ async function handleUpdate(env, update, ctx2) {
             await tg(env, 'sendMessage', {
               chat_id: chatId,
               text: param.startsWith('book_') ? '📚 الكتاب المطلوب من رابط المشاركة:' : '📥 جاري إرسال الكتاب:',
+              // الشات يفضل شغال ورا الميني آب: الزرار بيفتح المكتبة فوق المحادثة
+              reply_markup: { inline_keyboard: [[{ text: '🔍 افتح المكتبة', web_app: { url: miniUrl(env) } }]] },
             });
             return deliverFile(env, settings, chatId, file);
           }
