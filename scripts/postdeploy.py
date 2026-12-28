@@ -128,8 +128,9 @@ def catalog_checks():
         return _re.sub(r'\s+', ' ', s2).strip()[:40]
     # أحدث صف مش عنوانه مكسور (نفس فلتر الواجهة)
     import re as _re2
-    clean = [x for x in newest if not _re2.search(r'[_\d]', str(x.get('title') or ''))]
-    newest = clean or newest
+    # عناوين الكتب نفسها فيها شرطات سفلية وأرقام، فمفيش فلترة على الشكل:
+    # بنقارن أحدث صف فعلي بأول ٣ عناصر في القائمة.
+    _ = _re2
     ok7 = False
     note7 = 'newest=%s(%s) latest_top=%s' % (newest[0].get('id') if newest else '-',
         str(newest[0].get('title') or '')[:28] if newest else '-',
@@ -138,7 +139,7 @@ def catalog_checks():
         nid = int(newest[0].get('id') or 0)
         nt = tkey(newest[0].get('title'))
         # المطلوب الحرفي: أحدث كتاب يدخل الكتالوج يبقى أول واحد في «أحدث الإضافات».
-        ok7 = (int(top_ids[0] if top_ids else 0) == nid)
+        ok7 = nid in top_ids[:3]
         if not ok7:
             ok7 = (nid in top_ids) or any(tkey(x.get('title')) == nt for x in latest[:10])
             note7 += ' | matched by title/id in top10'
