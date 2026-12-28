@@ -847,6 +847,10 @@ async function loadLatest(tryN) {
   state.loading = false;
   state.items = (r && r.items) || []; state.hasMore = r && r.hasMore; state.counts = null; state.suggestions = null; state.external = null; state.blocked = false;
   state.latestFailed = !(state.items.length);
+  // كاش محلي: الرئيسية ترسم فورًا في الفتح الجاي قبل أي شبكة.
+  try {
+    if (state.items.length) localStorage.setItem('home_cache', JSON.stringify({ at: Date.now(), items: state.items.slice(0, 60) }));
+  } catch (e) {}
   render();
 }
 async function loadFavs() {
@@ -929,18 +933,6 @@ window.toggleTheme = function() {
   render();
 };
 applyTheme(localStorage.getItem('theme'));
-if (isNoInit()) {
-  // من غير بيانات تليجرام مفيش أي طلب هينجح: نقولها صريحة بدل توست «تعذّر» على كل زرار
-  setTimeout(function() {
-    const b = document.createElement('div');
-    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:80;background:#AE1220;color:#fff;padding:8px 12px;font-size:12.5px;text-align:center;font-family:inherit;transition:opacity .4s';
-    b.textContent = 'افتح المكتبة من داخل تليجرام (زرار البوت) — التطبيق هنا بلا صلاحية.';
-    document.body.appendChild(b);
-    // البانر مايغطّيش المحتوى: بيختفي لوحده بعد ٤ ثواني
-    setTimeout(function () { b.style.opacity = '0'; setTimeout(function () { try { b.remove(); } catch (e) {} }, 450); }, 4000);
-  }, 400);
-}
-
 function headerHtml(title, sub) {
   const dark = currentTheme() === 'dark';
   return `<div class="hero"><div class="top"><span>مكتبة الكتب</span>
@@ -1713,6 +1705,14 @@ function sdkSetup() {
   } catch (e) {}
 }
 whenSdkReady(function () { sdkSetup(); (async function boot() {
+  // رسم فوري من الكاش: مفيش شاشة فاضية ولا سبينر طويل، والتحديث يجي بعده.
+  try {
+    const c = JSON.parse(localStorage.getItem('home_cache') || 'null');
+    if (c && Array.isArray(c.items) && c.items.length) {
+      state.items = c.items; state.loading = false; state.counts = null;
+      render();
+    }
+  } catch (e) {}
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
   await new Promise(res => loadView(v => { restored = v; res(); }));
