@@ -3480,11 +3480,10 @@ async function runBroadcastChunk(env, bid, maxPerRun = 25) {
       if (r && r.ok) {
         sent++;
         await env.DB.prepare('INSERT OR IGNORE INTO broadcast_sent(bid, user_id) VALUES(?,?)').bind(bid, u.user_id).run();
-      } else if (r && (r.error_code === 403 || r.error_code === 400)) {
-        // 403: the user blocked the bot. 400: "chat not found" — a user row who
-        // never opened a chat with the bot; Telegram refuses every send until
-        // they do. Both are undeliverable, so flag them instead of retrying
-        // forever. /start clears the flag when the person opens the bot.
+      } else if (r && (r.error_code === 403 || (r.error_code === 400 && /chat not found|user is deactivated|bot was blocked|peer_id_invalid|USER_ID_INVALID/i.test(String(r.description || ''))))) {
+        // 403: the user blocked the bot. 400: بس الحالات اللي معناها إن المحادثة
+        // نفسها مش موجودة. أي 400 تاني (رسالة طويلة، تنسيق غلط) بيتحسب فشل
+        // عادي ومش بيحجب المستخدم للأبد.
         blocked++;
         await env.DB.prepare('UPDATE users SET blocked = 1 WHERE user_id = ?').bind(u.user_id).run();
         const k = 'b' + (r.error_code || 0) + ':' + String(r.description || '').slice(0, 60);
@@ -3866,7 +3865,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v71|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v73|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3939,6 +3938,8 @@ async function handleApi(env, request, path, ctx2) {
     local = [...byId.values()];
     if (q && off === 0) local = dedupeRows(local);
     local = await applyTitleFixes(env, local);
+    // الكتب المحذوفة (/del) ممنوع تظهر أو تتحمّل: الفلترة على مسار العرض نفسه.
+    try { local = await dropDeleted(env, local); } catch (e) {}
     // العدّاد لازم يتحسب بعد إزالة التكرار (اللي بيحصل فوق بعد حساب العدّاد)،
     // وإلا بيعدّ صفوف مش ظاهرة للمستخدم.
     if (counts && typeof counts === 'object' && !hasMore) counts = { ...counts, all: local.length };
