@@ -3373,7 +3373,43 @@ async function withPendingTable(env, fn) {
   }
 }
 
+// القنوات المسموح لها تدخل المكتبة العامة. البوت أدمن في قنوات كتير، وأي قناة
+// يقدر يضيف فيها حد ملفات كانت بتتنشر في المكتبة على طول. دلوقتي: قائمة صريحة
+// من INGEST_ALLOW_CHANNELS، وإلا القناة الرئيسية + القنوات النشطة في channels.
+// أي قناة تانية الملفات بتروح review_hold للمراجعة، مش للكتالوج.
+let allowCache = { at: 0, set: null };
+async function ingestAllowed(env, channel) {
+  const ch = String(channel || '').trim().toLowerCase().replace(/^@/, '');
+  if (!ch) return false;
+  const num = ch.replace(/^-100/, '').replace(/^-/, '');
+  if (allowCache.set && Date.now() - allowCache.at < 60000) return allowCache.set.has(ch) || allowCache.set.has(num);
+  const set = new Set();
+  for (const x of String(env.INGEST_ALLOW_CHANNELS || '').split(',')) {
+    const v = x.trim().toLowerCase();
+    if (v) { set.add(v); set.add(v.replace(/^-100/, '')); set.add(v.replace(/^@/, '')); }
+  }
+  const main = String(env.MAIN_CHANNEL || '').trim().toLowerCase();
+  if (main) { set.add(main); set.add(main.replace(/^-100/, '')); }
+  try {
+    const rows = await env.DB.prepare('SELECT username FROM channels WHERE active = 1').all();
+    for (const r of rows.results || []) {
+      const v = String(r.username || '').trim().toLowerCase().replace(/^@/, '');
+      if (v) { set.add(v); set.add(v.replace(/^-100/, '')); }
+    }
+  } catch (e) { snapNote(); }
+  allowCache = { at: Date.now(), set };
+  return set.has(ch) || set.has(num);
+}
+
 async function upsertFile(env, f) {
+  if (!(await ingestAllowed(env, f.channel))) {
+    // مش قناة معتمدة: يتحفظ للمراجعة. لو حتى الحفظ فشل، بنرمي خطأ عشان
+    // المستدعي يعرف إن الملف ماوصلش (مفيش فقدان صامت).
+    const r2 = await env.DB.prepare(
+      'INSERT OR REPLACE INTO review_hold (channel, message_id, title, size_bytes, reason, created_at) VALUES (?,?,?,?,?,unixepoch())'
+    ).bind(String(f.channel || ''), Number(f.message_id) || 0, String(f.title || '').slice(0, 300), Number(f.size_bytes) || 0, 'channel_not_allowed').run();
+    return { held: true, changes: (r2 && r2.meta && r2.meta.changes) || 0 };
+  }
   const r = await env.DB.prepare(
     `INSERT INTO files(title, title_norm, file_name, author, author_norm, ext, size_bytes, channel, message_id, link, file_id, delivery)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
@@ -3830,7 +3866,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v70|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v71|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
