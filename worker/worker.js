@@ -5282,12 +5282,23 @@ async function coverJsonMap() {
   } catch (e) { coverJsonCache = { at: Date.now(), map: {} }; }
   return coverJsonCache.map;
 }
+const coverShardCache = new Map();
 async function coverTgGet(env, id) {
   // المخزن الحي (KV) الأول: أي غلاف جديد يشتغل فورًا من غير ديبلوي.
+  // مفتاح واحد لكل كتاب للأحدث، وخريطة شرائح (covers:shard:<n>) للباقي —
+  // كتابة الشريحة مرة واحدة بتغطي ١٠ آلاف كتاب، فالحد اليومي مايتاكلش.
   try {
     if (env.AUDIO_KV) {
       const kv = await env.AUDIO_KV.get('cover:' + Number(id));
       if (kv) return String(kv);
+      const sh = 'covers:shard:' + Math.floor(Number(id) / 10000);
+      let m = coverShardCache.get(sh);
+      if (!m || Date.now() - m.at > 60000) {
+        const raw = await env.AUDIO_KV.get(sh);
+        m = { at: Date.now(), map: raw ? JSON.parse(raw) : null };
+        coverShardCache.set(sh, m);
+      }
+      if (m.map && m.map[String(Number(id))]) return String(m.map[String(Number(id))]);
     }
   } catch (e) {}
   // بعدها الملف الثابت، وبعده D1 (لو موجود).
