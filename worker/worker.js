@@ -3830,7 +3830,7 @@ async function handleApi(env, request, path, ctx2) {
     // طلبات الـcursor مالهاش كاش: مفتاح الكاش مكانش فيه after، فكان بيرجّع
     // صفحة أولى مخزّنة لنفس الاستعلام بدل الصفحة اللي بعد الـcursor.
     const ckey = (q && !nocache && !after && typeof caches !== 'undefined' && caches.default)
-      ? new Request('https://searchcache.internal/' + encodeURIComponent('v67|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
+      ? new Request('https://searchcache.internal/' + encodeURIComponent('v68|' + norm(q) + '|' + ext + '|' + off + '|' + perPage)) : null;
     if (ckey) {
       try { const hit = await caches.default.match(ckey); if (hit) return json(await hit.json()); } catch (e) {}
     }
@@ -3903,6 +3903,9 @@ async function handleApi(env, request, path, ctx2) {
     local = [...byId.values()];
     if (q && off === 0) local = dedupeRows(local);
     local = await applyTitleFixes(env, local);
+    // العدّاد لازم يتحسب بعد إزالة التكرار (اللي بيحصل فوق بعد حساب العدّاد)،
+    // وإلا بيعدّ صفوف مش ظاهرة للمستخدم.
+    if (counts && typeof counts === 'object' && !hasMore) counts = { ...counts, all: local.length };
     // الصفحة اللي رجعت أقل من المطلوب لازم الـnext بتاعها يبدأ بعد آخر عنصر
     // ظهر فعلاً، مش بعد حد الصفحة — وإلا بتضيع نتائج بين الصفحتين.
     let nextOut = sr.next == null ? null : sr.next;
