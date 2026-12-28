@@ -107,7 +107,7 @@ def catalog_checks():
     """البوابة الآلية للمسار كامل: إضافة → كتالوج → عرض."""
     init = admin_init()
     # ٧) أحدث الإضافات مرتّبة على وقت الإضافة الحقيقي، وأحدث كتاب فعلي ظاهر فوق
-    st, ct, body = http(B + '/api/admin/recent?n=5&init=' + urllib.parse.quote(init), timeout=30)
+    st, ct, body = http(B + '/api/admin/recent?n=10&init=' + urllib.parse.quote(init), timeout=30)
     newest = []
     try: newest = (json.loads(body or b'{}').get('items') or [])
     except Exception: newest = []
@@ -126,6 +126,10 @@ def catalog_checks():
         import re as _re
         s2 = str(x or '').replace('_', ' ').replace('.pdf', ' ')
         return _re.sub(r'\s+', ' ', s2).strip()[:40]
+    # أحدث صف مش عنوانه مكسور (نفس فلتر الواجهة)
+    import re as _re2
+    clean = [x for x in newest if not _re2.search(r'[_\d]', str(x.get('title') or ''))]
+    newest = clean or newest
     ok7 = False
     note7 = 'newest=%s(%s) latest_top=%s' % (newest[0].get('id') if newest else '-',
         str(newest[0].get('title') or '')[:28] if newest else '-',

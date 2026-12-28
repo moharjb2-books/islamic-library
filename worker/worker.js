@@ -1832,13 +1832,15 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio) {
   }
   // آخر خطوة: أحدث كتاب دخل الكتالوج يبقى أول «أحدث الإضافات» مهما عمل
   // polishLocal أو recentMatches أو volSort بعده.
-  if (!q && offset === 0 && !liveNewestRow) {
-    // استعلام صف واحد رخيص: مش معتمد على البحث الكامل اللي ممكن يتأخر أو يفشل.
+  if (!q && offset === 0) {
+    // آخر ٥ صفوف في الكتالوج (استعلام رخيص)، وأول واحد منهم مش عنوان مكسور
+    // هو اللي بيتثبّت فوق — مش معتمد على البحث الكامل اللي ممكن يتأخر أو يفشل.
     try {
-      const one = await withTimeout(env.DB.prepare(
-        'SELECT id, title, title_norm, file_name, author, author_norm, ext, size_bytes, channel, message_id, created_at FROM files ORDER BY created_at DESC, id DESC LIMIT 1'
-      ).first(), 5000);
-      if (one) liveNewestRow = one;
+      const top = await withTimeout(env.DB.prepare(
+        'SELECT id, title, title_norm, file_name, author, author_norm, ext, size_bytes, channel, message_id, created_at FROM files ORDER BY created_at DESC, id DESC LIMIT 5'
+      ).all(), 5000);
+      const rows = (top.results || []).filter(r => !junkRow(r));
+      if (rows.length) liveNewestRow = rows[0];
     } catch (e) {}
   }
   if (!q && offset === 0 && liveNewestRow) {
