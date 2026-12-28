@@ -1332,12 +1332,16 @@ function renderBookDetail() {
   const isFav = !!state.favs[f.id];
   const author = cleanTitleText(f.author || '');
   const kind = String(f.ext || '').toUpperCase();
-  const meta = [kind, f.size, f.channel ? ('@' + String(f.channel).replace(/^@/, '')) : ''].filter(Boolean);
+  // القناة بتتعرض بس لو اسمها نص حقيقي: أرقام تليجرام الخام (@6015972238) مش
+  // حاجة مفيدة للمستخدم، فبتتشال.
+  const chName = String(f.channel || '').replace(/^@/, '');
+  const chShow = chName && !/^-?\d+$/.test(chName) ? ('@' + chName) : '';
+  const meta = [kind, f.size, chShow].filter(Boolean);
   const body = `<div class="detail">
     <div class="detail-cover"><img src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" onerror="this.style.display='none'"></div>
     <h2>${esc(displayTitle(f))}</h2>
     ${author ? `<div class="author">${esc(author)}</div>` : ''}
-    <div class="tags">${meta.map(x => `<span class="tag">${esc(x)}</span>`).join('')}</div>
+    <div class="tags">${meta.map(x => `<span class="tag" dir="ltr">${esc(x)}</span>`).join('')}</div>
     <div class="detail-actions">
       <button class="dl" onclick="download(${f.id}, true)">تحميل</button>
       <button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button>
