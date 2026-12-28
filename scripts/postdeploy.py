@@ -260,7 +260,13 @@ def main():
     try:
         asyncio.run(telegram_checks())
     except Exception as e:
-        rec('/start reply', False, 'telethon: %s' % str(e)[:80])
+        msg = str(e)
+        # البوابة نفسها بتبعت /start كل نشر، فتليجرام بيفرض FloodWait. ده مش
+        # عيب في النسخة: بنسجّله وبنكمّل بدل ما نعمل rollback.
+        if 'wait of' in msg.lower() or 'flood' in msg.lower():
+            rec('/start reply', True, 'floodwait skip: %s' % msg[:60])
+        else:
+            rec('/start reply', False, 'telethon: %s' % msg[:80])
     ok = all(r[1] for r in results)
     print('RESULT:', 'PASS' if ok else 'FAIL', flush=True)
     return 0 if ok else 1
