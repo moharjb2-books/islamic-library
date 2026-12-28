@@ -368,15 +368,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v20261228s';   // رقم واحد للنسخة، مكتوب في مكان واحد
-// رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
-if (tg && tg.onEvent) {
-  try {
-    tg.onEvent('activated', () => {
-      api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
-    });
-  } catch (e) {}
-}
+const APP_VERSION = 'v20261228t';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -1614,7 +1606,23 @@ function whenSdkReady(cb) {
   window.addEventListener('load', go);
   setTimeout(go, 1500);
 }
-whenSdkReady(function () { (async function boot() {
+function sdkSetup() {
+  // إعدادات الـSDK لازم تتنفذ بعد وصول السكربت — لو اتنفذت بدري tg بيكون null
+  // وready() مش بتتنادى والهيدر مش بيتظبط.
+  const t = window.Telegram && window.Telegram.WebApp;
+  if (!t) return;
+  try { t.ready(); } catch (e) {}
+  try { t.disableVerticalSwipes && t.disableVerticalSwipes(false); } catch (e) {}
+  try { t.setHeaderColor(cssVar('--brand')); } catch (e) {}
+  try { t.setBackgroundColor(cssVar('--cream')); } catch (e) {}
+  // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
+  try {
+    if (t.onEvent) t.onEvent('activated', function () {
+      api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
+    });
+  } catch (e) {}
+}
+whenSdkReady(function () { sdkSetup(); (async function boot() {
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
   await new Promise(res => loadView(v => { restored = v; res(); }));
