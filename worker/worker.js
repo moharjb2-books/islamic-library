@@ -6232,7 +6232,7 @@ async function coverServe(env, ctx, bid) {
               const res = new Response(up.body, {
                 headers: {
                   'content-type': 'image/jpeg',
-                  'cache-control': 'public, max-age=60',
+                  'cache-control': 'public, max-age=60, s-maxage=86400',
                   'x-robots-tag': 'noindex',
                 },
               });
