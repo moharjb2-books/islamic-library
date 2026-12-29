@@ -2695,14 +2695,61 @@ async function handleUpdate(env, update, ctx2) {
 
     let text = (msg.text || '').trim();
 
-    // /del: الأدمن يطلب الحذف باللينك. الحالة محفوظة ١٥ دقيقة في KV.
+    // /setpass: الأدمن يحط كلمة سر أوامر الأدمن (hash + salt في KV، مفيش نص).
+    if (msg.chat.type === 'private' && /^\/setpass\b/.test(text)) {
+      if (!(await isAdmin(env, settings, from.id))) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الأمر ده للأدمن بس.' });
+        return;
+      }
+      const np = text.replace(/^\/setpass\b/, '').trim();
+      if (np.length < 4) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'ابعت: /setpass كلمة_السر (٤ حروف على الأقل).' });
+        return;
+      }
+      const okSet = await adminPassSet(env, np);
+      try { await tg(env, 'deleteMessage', { chat_id: chatId, message_id: msg.message_id }); } catch (e) {}
+      await tg(env, 'sendMessage', { chat_id: chatId, text: okSet ? '✅ اتحفظت كلمة سر أوامر الأدمن.' : '⚠️ مقدرتش أحفظها دلوقتي.' });
+      return;
+    }
+    // /del: الأدمن يطلب الحذف باللينك. كلمة السر أول، والحالة محفوظة في KV.
     if (msg.chat.type === 'private' && /^\/del\s*$/.test(text)) {
       if (!(await isAdmin(env, settings, from.id))) {
-        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الحذف للمشرف فقط.' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الأمر ده للأدمن بس.' });
+        return;
+      }
+      if (!(await adminPassExists(env))) {
+        await delStateSet(env, from.id);
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🗑 ابعت رابط الكتاب اللي عايز تحذفه (أو رقمه).' });
+        return;
+      }
+      if (!(await authzOk(env, from.id))) {
+        await passAskSet(env, from.id, 'del');
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🔒 ابعت كلمة السر.' });
         return;
       }
       await delStateSet(env, from.id);
       await tg(env, 'sendMessage', { chat_id: chatId, text: '🗑 ابعت رابط الكتاب اللي عايز تحذفه (أو رقمه).' });
+      return;
+    }
+    // كلمة السر جاية؟
+    if (msg.chat.type === 'private' && text && !text.startsWith('/') && (await passAskGet(env, from.id))) {
+      const lock = await passLockLeft(env, from.id);
+      if (lock) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '⛔ محاولات كتير غلط. جرّب بعد ' + Math.ceil(lock / 60) + ' دقيقة.' });
+        return;
+      }
+      const okPass = await adminPassCheck(env, text);
+      try { await tg(env, 'deleteMessage', { chat_id: chatId, message_id: msg.message_id }); } catch (e) {}
+      if (!okPass) {
+        const f = await passFailBump(env, from.id);
+        await tg(env, 'sendMessage', { chat_id: chatId, text: f.locked ? '⛔ كلمة السر غلط ٣ مرات. الأمر مقفول ربع ساعة.' : '❌ كلمة السر غلط. فاضل ' + (3 - f.n) + ' محاولة.' });
+        return;
+      }
+      await passFailClear(env, from.id);
+      await authzSet(env, from.id);
+      await passAskClear(env, from.id);
+      await delStateSet(env, from.id);
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ تمام. ابعت رابط الكتاب اللي عايز تحذفه (أو رقمه).' });
       return;
     }
     if (msg.chat.type === 'private' && text && !text.startsWith('/') && (await delStateGet(env, from.id))) {
@@ -2870,7 +2917,7 @@ async function handleUpdate(env, update, ctx2) {
     const bsrc = text || (msg.caption || '');
     if (bsrc.startsWith('/broadcast') && msg.chat.type === 'private') {
       if (!(await isAdmin(env, settings, from.id))) {
-        await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمشرف فقط.' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الأمر ده للأدمن بس.' });
         return;
       }
       const body = bsrc.replace(/^\/broadcast\s*/, '').trim();
@@ -2911,7 +2958,7 @@ async function handleUpdate(env, update, ctx2) {
     const delM = text.match(/^\/(?:del|delete|حذف)\s+(\d{1,9})(\s+(?:yes|confirm|تأكيد|تاكيد))?$/);
     if (delM) {
       if (!(await isAdmin(env, settings, from.id))) {
-        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الحذف للمشرف فقط.' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الأمر ده للأدمن بس.' });
         return;
       }
       const did = Number(delM[1]);
@@ -2967,7 +3014,7 @@ async function handleUpdate(env, update, ctx2) {
           ] },
         });
       } else {
-        await tg(env, 'sendMessage', { chat_id: chatId, text: 'هذه المنطقة للمشرف فقط.' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الأمر ده للأدمن بس.' });
       }
       return;
     }
@@ -5688,6 +5735,61 @@ async function coverTgPut(env, id, fileId) {
 }
 // حالة «الكتاب اللي مستني غلاف» في KV: الـsettings في D1، ولو D1 مقفولة كان
 // الربط بين الصورة والكتاب بيضيع.
+// ---------- كلمة سر أوامر الأدمن ----------
+// التخزين: SHA-256 مع salt في KV. مفيش نص صريح، ومفيش طباعة، والمقارنة timing-safe.
+// الجلسة بعد التحقق ١٥ دقيقة، و٣ محاولات غلط تقفل الأمر ربع ساعة.
+async function sha256hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(str)));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function timingSafeEq(a, b) {
+  const x = String(a || ''), y = String(b || '');
+  if (!x.length || x.length !== y.length) return false;
+  let d = 0;
+  for (let i = 0; i < x.length; i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  return d === 0;
+}
+async function adminPassSet(env, pass) {
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const hash = await sha256hex(salt + '|' + String(pass));
+  return await kvPut(env, 'admin:pass', JSON.stringify({ salt, hash, at: Math.floor(Date.now() / 1000) }));
+}
+async function adminPassCheck(env, pass) {
+  try {
+    const rec = await kvGet(env, 'admin:pass');
+    if (!rec || !rec.hash) return false;
+    return timingSafeEq(await sha256hex(String(rec.salt) + '|' + String(pass)), String(rec.hash));
+  } catch (e) { return false; }
+}
+async function adminPassExists(env) {
+  try { const rec = await kvGet(env, 'admin:pass'); return Boolean(rec && rec.hash); } catch (e) { return false; }
+}
+async function authzOk(env, uid) {
+  try { const a = await kvGet(env, 'authz:' + uid); return Boolean(a && a.at && (Date.now() / 1000 - Number(a.at)) < 900); } catch (e) { return false; }
+}
+async function authzSet(env, uid) {
+  try { return await kvPut(env, 'authz:' + uid, JSON.stringify({ at: Math.floor(Date.now() / 1000) }), { expirationTtl: 900 }); } catch (e) { return false; }
+}
+async function passLockLeft(env, uid) {
+  try { const l = await kvGet(env, 'passlock:' + uid); const u = Number(l && l.until) || 0; return u > Date.now() / 1000 ? Math.ceil(u - Date.now() / 1000) : 0; } catch (e) { return 0; }
+}
+async function passFailBump(env, uid) {
+  try {
+    const rec = (await kvGet(env, 'passfail:' + uid)) || { n: 0 };
+    const n = Number(rec.n || 0) + 1;
+    if (n >= 3) {
+      await kvPut(env, 'passlock:' + uid, JSON.stringify({ until: Math.floor(Date.now() / 1000) + 900 }), { expirationTtl: 900 });
+      await kvPut(env, 'passfail:' + uid, '{}');
+      return { n, locked: true };
+    }
+    await kvPut(env, 'passfail:' + uid, JSON.stringify({ n }), { expirationTtl: 900 });
+    return { n, locked: false };
+  } catch (e) { return { n: 1, locked: false }; }
+}
+async function passFailClear(env, uid) { try { await kvPut(env, 'passfail:' + uid, '{}'); } catch (e) {} }
+async function passAskGet(env, uid) { try { const a = await kvGet(env, 'passask:' + uid); return Boolean(a && a.at && (Date.now() / 1000 - Number(a.at)) < 600); } catch (e) { return false; } }
+async function passAskSet(env, uid, next) { try { return await kvPut(env, 'passask:' + uid, JSON.stringify({ at: Math.floor(Date.now() / 1000), next: String(next || '') }), { expirationTtl: 600 }); } catch (e) { return false; } }
+async function passAskClear(env, uid) { try { return await kvPut(env, 'passask:' + uid, '{}', { expirationTtl: 30 }); } catch (e) { return false; } }
 // ---------- حذف كتاب بأمر /del ----------
 // الحذف لازم يشتغل حتى لو D1 مقفولة: قائمة المنع في KV هي المصدر الأول للفلترة،
 // وD1 محاولة بعدها. وكل حذف بيتسجل (مين، إمتى، اللينك) عشان يترجع لو احتاج.
@@ -6339,6 +6441,33 @@ async function handleIngest(env, request) {
       } catch (e) { out.pickErr = String(e).slice(0, 100); }
     }
     // مفيش صفوف مستخدمين ولا أي مفتاح settings من هنا: المسار ده لخط الرفع بس.
+    return json(out);
+  }
+
+  if (url.pathname === '/ingest/setcommands') {
+    if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
+    const def = [
+      { command: 'start', description: 'ابدأ من هنا' },
+      { command: 'channel', description: 'قناة الكتب' },
+      { command: 'help', description: 'المساعدة' },
+    ];
+    const adm = def.concat([
+      { command: 'admin', description: 'لوحة التحكم' },
+      { command: 'del', description: 'حذف كتاب من المكتبة' },
+    ]);
+    const out = { admins: [] };
+    try { out.default = (await tg(env, 'setMyCommands', { commands: def })).ok; } catch (e) { out.default = false; }
+    const owners = [];
+    if (env.OWNER_ID) owners.push(String(env.OWNER_ID));
+    for (const k of Object.keys(settings || {})) {
+      if (/^admin_\d+$/.test(k) && String(settings[k]) === '1') owners.push(k.slice(6));
+    }
+    for (const uid of [...new Set(owners)]) {
+      try {
+        const r = await tg(env, 'setMyCommands', { commands: adm, scope: { type: 'chat', chat_id: Number(uid) } });
+        out.admins.push({ uid, ok: !!r.ok });
+      } catch (e) { out.admins.push({ uid, ok: false }); }
+    }
     return json(out);
   }
 
