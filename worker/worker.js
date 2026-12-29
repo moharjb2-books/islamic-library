@@ -2504,7 +2504,16 @@ async function handleUpdate(env, update, ctx2) {
       }
       if (pid) {
         const ph = msg.photo[msg.photo.length - 1];
-        const ok = await coverStoreFromPhoto(env, ph && ph.file_id, pid);
+        let ok = await coverStoreFromPhoto(env, ph && ph.file_id, pid);
+        // كتاب متعدد الأجزاء: نفس الغلاف لكل الأجزاء.
+        try {
+          const ps = await partsStateGet(env, from.id);
+          if (ps && ps.stage === 'cover' && Array.isArray(ps.ids) && ps.ids.length > 1) {
+            for (const pid2 of ps.ids) { if (Number(pid2) !== Number(pid)) { try { await coverStoreFromPhoto(env, ph && ph.file_id, Number(pid2)); } catch (e) {} } }
+            ok = true;
+            await partsStateClear(env, from.id);
+          } else if (ps && ps.stage === 'cover') { await partsStateClear(env, from.id); }
+        } catch (e) {}
         await setSetting(env, 'cvp_' + from.id, '');
         await coverPendingSet(env, from.id, 0);
         await tg(env, 'sendMessage', { chat_id: chatId, text: ok ? '✅ حطيت الصورة غلاف للكتاب.' : '⚠️ مقدرتش أحفظ الصورة كغلاف دلوقتي.' });
@@ -2517,6 +2526,17 @@ async function handleUpdate(env, update, ctx2) {
 
     // Document forwarded/sent to the bot in private: cache file_id
     const doc = msg.document || msg.audio || msg.video;
+    // جزء من كتاب متعدد الأجزاء؟ الملف ده جزء، مش كتاب جديد.
+    if (doc && msg.chat.type === 'private') {
+      try {
+        const pst0 = await partsStateGet(env, from.id);
+        if (pst0 && pst0.stage === 'collect' &&
+            (isOwner(env, from.id) || (await isAdmin(env, settings, from.id)))) {
+          await ingestPart(env, chatId, msg, pst0, from);
+          return;
+        }
+      } catch (e) { console.error('parts collect:', (e && e.message) || e); }
+    }
     if (doc && msg.chat.type === 'private') {
       // Owner and admins go straight into the catalog. Everyone else goes to a
       // review queue: an open path would let a stranger put a file (or malware)
@@ -2645,6 +2665,20 @@ async function handleUpdate(env, update, ctx2) {
             ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
             : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
+      // سؤال الأجزاء أول حاجة (طلب محمد 29 ديسمبر): جزء واحد ولا أكتر؟
+      if (overlayOk && ovId) {
+        try {
+          await partsStateSet(env, from.id, { stage: 'ask', ids: [ovId], base: bt, ext: ext0 });
+          await tg(env, 'sendMessage', {
+            chat_id: chatId,
+            text: '📚 الكتاب ده أكتر من جزء؟',
+            reply_markup: { inline_keyboard: [[
+              { text: 'جزء واحد', callback_data: 'p1_' + ovId },
+              { text: 'أكتر من جزء', callback_data: 'pn_' + ovId },
+            ]] },
+          });
+        } catch (e) {}
+      }
       // مفيش غلاف؟ البوت يستقبل الصورة الجاية كغلاف للكتاب على طول، من غير أي زرار.
       if (!coverOk && ovId) {
         try { await setSetting(env, 'cvp_' + from.id, JSON.stringify({ id: ovId, at: Date.now() })); } catch (e) {}
@@ -3086,6 +3120,38 @@ async function handleUpdate(env, update, ctx2) {
         await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
         await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ اتسجل الكتاب الصوتي بدون غلاف.' });
       }
+      return;
+    }
+    // ---------- مسار الأجزاء ----------
+    if (/^p1_\d+$/.test(data) || /^pn_\d+$/.test(data)) {
+      const bid = Number(data.split('_')[1]) || 0;
+      const st0 = await partsStateGet(env, cb.from.id);
+      const base0 = (st0 && st0.base) || '';
+      if (data.slice(0, 3) === 'p1_') {
+        await partsStateSet(env, cb.from.id, { stage: 'cover', ids: [bid], base: base0 });
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
+        await coverPendingSet(env, cb.from.id, bid);
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🖼 ابعت صورة الغلاف دلوقتي (كصورة، مش كملف) وأنا أحطها للكتاب.' });
+      } else {
+        await partsStateSet(env, cb.from.id, { stage: 'count', ids: [bid], base: base0 });
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'كام جزء؟' });
+        const rows = [];
+        for (let n = 2; n <= 10; n += 3) {
+          const row = [];
+          for (let k = n; k < n + 3 && k <= 10; k++) row.push({ text: String(k), callback_data: 'pc' + bid + '_' + k });
+          rows.push(row);
+        }
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'كام جزء في الكتاب؟', reply_markup: { inline_keyboard: rows } });
+      }
+      return;
+    }
+    if (/^pc\d+_\d+$/.test(data)) {
+      const m2 = /^pc(\d+)_(\d+)$/.exec(data);
+      const bid = Number(m2[1]) || 0, cnt = Number(m2[2]) || 0;
+      const st1 = await partsStateGet(env, cb.from.id);
+      await partsStateSet(env, cb.from.id, { stage: 'collect', ids: [bid], base: (st1 && st1.base) || '', ext: (st1 && st1.ext) || 'pdf', need: Math.max(0, cnt - 1), n: 1 });
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'ابعت الأجزاء' });
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '📥 ابعت ملفات باقي الأجزاء، ملف ورا ملف. هسمّي كل واحد «' + ((st1 && st1.base) || 'الكتاب') + ' — الجزء ن» وأحط غلاف واحد للكل.' });
       return;
     }
     // غلاف الكتاب الجديد: «بغلاف» يفعّل انتظار الصورة، «بدون غلاف» يقفلها
@@ -5607,6 +5673,17 @@ async function coverTgPut(env, id, fileId) {
 }
 // حالة «الكتاب اللي مستني غلاف» في KV: الـsettings في D1، ولو D1 مقفولة كان
 // الربط بين الصورة والكتاب بيضيع.
+// ---------- مسار الأجزاء ----------
+// الأدمن بيحدد إن الكتاب أكتر من جزء وكام جزء، والبوت يستقبل الملفات واحد ورا
+// التاني ويسمّي كل واحد «اسم الكتاب — الجزء ن»، وكلهم بنفس الغلاف.
+// الحالة في KV عشان ما تضيعش لو الأدمن بعت الأجزاء على دفعات.
+async function partsStateGet(env, uid) {
+  try { const st = await kvGet(env, 'pst:' + uid); return st && typeof st === 'object' ? st : null; } catch (e) { return null; }
+}
+async function partsStateSet(env, uid, st) {
+  try { return await kvPut(env, 'pst:' + uid, JSON.stringify(st || {}), { expirationTtl: 10800 }); } catch (e) { return false; }
+}
+async function partsStateClear(env, uid) { try { return await kvPut(env, 'pst:' + uid, '{}', { expirationTtl: 60 }); } catch (e) { return false; } }
 async function coverPendingGet(env, uid) {
   try { const k = await kvGet(env, 'cvp:' + uid); if (k && Number(k.id)) return Number(k.id); } catch (e) {}
   return 0;
@@ -5916,6 +5993,49 @@ async function audioCount(env) {
 // into the audiobooks storage channel (a server-side copy, so size does not
 // matter), and the catalog row keeps the source caption verbatim as its
 // description and the audio's own thumbnail as its cover.
+// استقبال جزء واحد من كتاب متعدد الأجزاء: نفس مسار الإضافة العادي، بس بعنوان
+// فيه رقم الجزء، وكل الأجزاء بتتجمع في نفس الحالة لحد ما العدد يكتمل.
+async function ingestPart(env, chatId, msg, st, from) {
+  const doc = msg.document || msg.audio || msg.video;
+  if (!doc) return;
+  const n = Number(st.n || 1) + 1;
+  const base = String(st.base || 'كتاب').trim();
+  const title = base + ' — الجزء ' + n;
+  const ext0 = extOf(doc.file_name || '') || 'pdf';
+  let storeMsg = 0;
+  if (isOwner(env, from.id)) {
+    try {
+      const cr = await tg(env, 'copyMessage', { chat_id: BOOKS_STORE_CHAT, from_chat_id: msg.chat.id, message_id: msg.message_id });
+      if (cr && cr.ok) storeMsg = Number(cr.result.message_id) || 0;
+    } catch (e) { storeMsg = 0; }
+  }
+  const row = {
+    title, file_name: (doc.file_name || title), author: '',
+    ext: ext0, size_bytes: doc.file_size || 0,
+    channel: storeMsg ? String(BOOKS_STORE_CHAT) : '', message_id: storeMsg || 0,
+    link: '', file_id: doc.file_id, delivery: storeMsg ? 'copy' : 'file_id',
+  };
+  let newId = 0;
+  try { const ins = await upsertFile(env, row); newId = Number(ins && ins.meta && ins.meta.last_row_id) || 0; } catch (e) { newId = 0; }
+  const nowTs = Math.floor(Date.now() / 1000);
+  const ovId = newId || (9000000000 + (nowTs % 100000000));
+  try {
+    await recentAddPush(env, [ovId, title, row.file_name, '', ext0, row.size_bytes, row.channel, row.message_id, '', row.file_id, row.delivery, nowTs]);
+  } catch (e) {}
+  const ids = (Array.isArray(st.ids) ? st.ids : []).concat([ovId]);
+  const need = Math.max(0, Number(st.need || 0) - 1);
+  const next = { stage: need > 0 ? 'collect' : 'cover', ids, base, ext: ext0, need, n };
+  await partsStateSet(env, from.id, next);
+  await tg(env, 'sendMessage', {
+    chat_id: chatId,
+    text: need > 0
+      ? '✅ «' + title + '» اتسجل وظهر في المكتبة.\n📥 فاضل ' + need + ' جزء — ابعته.'
+      : '✅ كل الأجزاء اتسجلت وظهرت في المكتبة.\n🖼 ابعت صورة الغلاف (صورة واحدة للكل).',
+  });
+  if (!need) { try { await coverPendingSet(env, from.id, ids[0]); } catch (e) {} }
+  return true;
+}
+
 async function ingestOwnerAudio(env, settings, chatId, msg) {
   const doc = msg.audio || msg.document;
   const cap = String(msg.caption || '').trim();
