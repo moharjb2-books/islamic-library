@@ -375,7 +375,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798521000';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798521199';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -601,7 +601,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${coverMissed('book', f.id) ? coverSvg(f.title, f.id) : API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${coverMissed('book', f.id) ? coverSvg(f.title, f.id) : API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="lazy" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -1371,7 +1371,7 @@ function renderBookDetail() {
   const chShow = chName && !/^-?\d+$/.test(chName) ? ('@' + chName) : '';
   const meta = [kind, f.size, chShow].filter(Boolean);
   const body = `<div class="detail">
-    <div class="detail-cover"><img src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" onerror="this.style.display='none'"></div>
+    <div class="detail-cover"><img src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" decoding="async" width="160" height="240" onerror="coverFallback(this)"></div>
     <h2>${esc(displayTitle(f))}</h2>
     ${author ? `<div class="author">${esc(author)}</div>` : ''}
     <div class="tags">${meta.map(x => `<span class="tag" dir="ltr">${esc(x)}</span>`).join('')}</div>
