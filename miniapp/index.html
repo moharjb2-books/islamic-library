@@ -300,7 +300,8 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
   background: var(--panel2); border: 1px solid var(--line); font-size: 26px; }
 .acover .acglyph { opacity: .55; }
-.acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .18s ease; }
+.acover img.loaded { opacity: 1; }
 .acover.big { width: 112px; height: 150px; font-size: 40px; border-radius: 14px; }
 .acover.bc { width: 76px; height: 102px; border-radius: 8px; cursor: zoom-in; }
 /* الحوم على الغلاف: يكبر في مكانه ويظهر كامل من غير قص، والباقي مايتحركش */
@@ -364,7 +365,41 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
 <div class="toast" id="toast"></div>
 
 <script>
-const API = 'https://islamic-library-bot-v2.moharjb2.workers.dev'; // replaced at deploy or left for same-origin
+const API = 'https://islamic-library-bot-v2.moharjb2.workers.dev';
+
+// ---------- تحميل الأغلفة بطابور (أقصى ٤ صور متوازية) ----------
+// الصفحة كانت بتفتح ٢٠ صورة مرة واحدة (بعضها ١.٥ ميجا) فتفضل «جارٍ البحث…»
+// ثواني. الطابور بيرسم الكروت فورًا والمكان المؤقت بيفضل لحد ما الصورة تجهز.
+const MAX_IMG = 4;
+let imgActive = 0;
+const imgQueue = [];
+function pumpImgs() {
+  while (imgActive < MAX_IMG && imgQueue.length) {
+    const el = imgQueue.shift();
+    if (!el || !el.isConnected || !el.dataset.src) continue;
+    imgActive++;
+    el.addEventListener('load', () => { imgActive--; el.classList.add('loaded'); pumpImgs(); }, { once: true });
+    el.addEventListener('error', () => { imgActive--; pumpImgs(); }, { once: true });
+    el.src = el.dataset.src;
+    delete el.dataset.src;
+  }
+}
+function enqueueImgs(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  scope.querySelectorAll('img[data-src]').forEach(el => { if (!el.__q) { el.__q = 1; imgQueue.push(el); } });
+  pumpImgs();
+}
+document.addEventListener('DOMContentLoaded', () => {
+  enqueueImgs(document);
+  try {
+    new MutationObserver(muts => {
+      for (const m of muts) for (const n of m.addedNodes) {
+        if (n.nodeType === 1) enqueueImgs(n);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+});
+ // replaced at deploy or left for same-origin
 // سكربت تليجرام بيتحمّل async: لازم tg يتقرأ وقت الاستخدام مش وقت التحميل.
 Object.defineProperty(window, 'tg', { configurable: true, get: function () { return (window.Telegram && window.Telegram.WebApp) || null; } });
 if (tg) {
@@ -376,7 +411,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798545518';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798564741';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -603,7 +638,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img src="${coverMissed('book', f.id) ? coverSvg(f.title, f.id) : API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="lazy" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img data-src="${coverMissed('book', f.id) ? coverSvg(f.title, f.id) : API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
