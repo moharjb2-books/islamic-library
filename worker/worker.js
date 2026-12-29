@@ -640,8 +640,9 @@ async function hiddenTable() {
 let deadIds = null;
 let deadAt = 0;
 async function deadTable() {
-  // نتيجة فاضية معناها الملف لسه مش منشور: منخزنهاش للأبد.
-  if (deadIds && (deadIds.length || Date.now() - deadAt < 300000)) return deadIds;
+  // الملف بيتحدث مع كل نشر: نتخزنه ١٠ دقايق بس، والفاضي مايتخزنش.
+  if (deadIds && deadIds.length && Date.now() - deadAt < 600000) return deadIds;
+  if (deadIds && !deadIds.length && Date.now() - deadAt < 120000) return deadIds;
   deadAt = Date.now();
   try {
     const url = SNAP_BASE + '/dead.bin' + (snapVer ? '?v=' + snapVer : '');
