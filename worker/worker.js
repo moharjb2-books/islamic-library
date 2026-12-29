@@ -2794,6 +2794,11 @@ async function handleUpdate(env, update, ctx2) {
       try {
         const stW = await partsStateGet(env, from.id);
         if (stW && stW.stage === 'title_wait') {
+          // اللينك مش عنوان: محمد بعت لينك مكان العنوان فاتسجل عنوان كتاب.
+          if (/https?:|t\.me\/|start=/.test(text)) {
+            await tg(env, 'sendMessage', { chat_id: chatId, text: 'ده لينك مش عنوان. ابعت العنوان نصًا (مثال: الذريعة إلى بيان مقاصد كتاب الشريعة — المجلد ١).' });
+            return;
+          }
           const nt = prettyTitle(text);
           if (nt.length >= 2) {
             const idsW = Array.isArray(stW.ids) ? stW.ids : [];
