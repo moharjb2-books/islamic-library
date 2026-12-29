@@ -3483,6 +3483,9 @@ let allowCache = { at: 0, set: null };
 async function ingestAllowed(env, channel) {
   const ch = String(channel || '').trim().toLowerCase().replace(/^@/, '');
   if (!ch) return false;
+  // قناة «جامع الكتب المصورة» الخاصة — من القنوات الـ٨ المعتمدة، ومسموح
+  // إدخالها عبر الـallowlist الضيقة (نور + forwarded منها).
+  if (ch.replace(/^-100/, '').replace(/^-/, '') === '1269314107') return true;
   const num = ch.replace(/^-100/, '').replace(/^-/, '');
   if (allowCache.set && Date.now() - allowCache.at < 60000) return allowCache.set.has(ch) || allowCache.set.has(num);
   const set = new Set();
