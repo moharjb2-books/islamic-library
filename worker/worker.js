@@ -4084,7 +4084,8 @@ async function handleApi(env, request, path, ctx2) {
                                write_used: wg.used, write_limit: wg.limit, guard_tripped: wg.tripped,
                                kv_reads: METRICS.kv_reads, kv_writes: METRICS.kv_writes, kv_write_cap: KV_WRITE_CAP, d1_reads: METRICS.d1_reads,
                                d1_writes: METRICS.d1_writes, do_ops: METRICS.do_ops,
-                               covers_served: METRICS.covers, metrics_since: METRICS.since });
+                               covers_served: METRICS.covers, metrics_since: METRICS.since,
+                               cover_sessions: await kvGet(env, 'cover:sessions').catch(() => null) });
     } catch (e) {}
     try {
       const meta = await snapMeta();
