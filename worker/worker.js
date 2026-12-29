@@ -2675,17 +2675,16 @@ async function handleUpdate(env, update, ctx2) {
             ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
             : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
-      // سؤال الأجزاء أول حاجة (طلب محمد 29 ديسمبر): جزء واحد ولا أكتر؟
+      // أول سؤال بعد استلام الملف: كام جزء؟ (أمر محمد 29 ديسمبر)
       if (overlayOk && ovId) {
         try {
-          await partsStateSet(env, from.id, { stage: 'ask', ids: [ovId], base: bt, ext: ext0 });
+          await partsStateSet(env, from.id, { stage: 'count', ids: [ovId], base: bt, ext: ext0 });
+          const r1 = [], r2 = [];
+          for (let n = 1; n <= 6; n++) (n <= 3 ? r1 : r2).push({ text: n === 1 ? 'جزء واحد' : String(n), callback_data: 'pc' + ovId + '_' + n });
           await tg(env, 'sendMessage', {
             chat_id: chatId,
-            text: '📚 الكتاب ده أكتر من جزء؟',
-            reply_markup: { inline_keyboard: [[
-              { text: 'جزء واحد', callback_data: 'p1_' + ovId },
-              { text: 'أكتر من جزء', callback_data: 'pn_' + ovId },
-            ]] },
+            text: '📚 الكتاب ده كام جزء؟',
+            reply_markup: { inline_keyboard: [r1, r2] },
           });
         } catch (e) {}
       }
@@ -3054,6 +3053,22 @@ async function handleUpdate(env, update, ctx2) {
       return;
     }
 
+    // الأدمن بيبعت عنوان جديد للكتاب اللي لسه مضاف؟
+    if (msg.chat.type === 'private' && text && !text.startsWith('/')) {
+      try {
+        const stT = await partsStateGet(env, from.id);
+        if (stT && stT.stage === 'title_wait') {
+          const nt = text.replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+          const ids0 = Array.isArray(stT.ids) ? stT.ids : [];
+          for (const id0 of ids0) { try { await renameBookTitle(env, Number(id0), nt); } catch (e) {} }
+          await partsStateSet(env, from.id, Object.assign({}, stT, { base: nt, stage: 'title' }));
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ العنوان بقى: «' + nt + '»' });
+          await partsAfterTitle(env, chatId, from.id, Object.assign({}, stT, { base: nt }), ids0[0] || 0);
+          return;
+        }
+      } catch (e) {}
+    }
+
     // لينك كتاب (من زرار المشاركة أو من أي حد): نعرض الكتاب وزرار التحميل بدل
     // ما نقول «مش عارف أقرا اللينك ده».
     if (msg.chat.type === 'private' && text && /t\.me\/|start=(?:book_|dl_)/i.test(text) && !/^\/del\b/.test(text)) {
@@ -3242,6 +3257,66 @@ async function handleUpdate(env, update, ctx2) {
       return;
     }
     // ---------- مسار الأجزاء ----------
+    // عدد الأجزاء → تأكيد العنوان → (استلام الأجزاء) → غلاف واحد
+    if (/^pc\d+_\d+$/.test(data)) {
+      const m1 = /^pc(\d+)_(\d+)$/.exec(data);
+      const bid = Number(m1[1]) || 0, cnt = Math.max(1, Number(m1[2]) || 1);
+      const stA = await partsStateGet(env, cb.from.id);
+      const baseA = (stA && stA.base) || '';
+      await partsStateSet(env, cb.from.id, { stage: 'title', ids: (stA && stA.ids) || [bid], base: baseA, ext: (stA && stA.ext) || 'pdf', count: cnt, n: 1 });
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '✍️ العنوان يفضل زي ما هو:\n«' + baseA + '»',
+        reply_markup: { inline_keyboard: [[
+          { text: '✅ العنوان ده تمام', callback_data: 'ptok_' + bid },
+          { text: '✏️ عنوان جديد', callback_data: 'ptedit_' + bid },
+        ]] },
+      });
+      return;
+    }
+    if (/^ptedit_\d+$/.test(data)) {
+      const bid = Number(data.split('_')[1]) || 0;
+      const stB = await partsStateGet(env, cb.from.id);
+      await partsStateSet(env, cb.from.id, Object.assign({}, stB || {}, { stage: 'title_wait' }));
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'ابعت العنوان' });
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '✍️ ابعت العنوان اللي تحبه.' });
+      return;
+    }
+    if (/^ptok_\d+$/.test(data)) {
+      const bid = Number(data.split('_')[1]) || 0;
+      const stC = await partsStateGet(env, cb.from.id);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
+      await partsAfterTitle(env, chatId, cb.from.id, stC, bid);
+      return;
+    }
+    if (/^cv(?:send|thumb|none)_\d+$/.test(data)) {
+      const bid = Number(data.split('_')[1]) || 0;
+      const stD = await partsStateGet(env, cb.from.id);
+      const ids = (stD && Array.isArray(stD.ids) && stD.ids.length) ? stD.ids : [bid];
+      const kind = data.slice(0, 6);
+      if (kind === 'cvsend') {
+        await partsStateSet(env, cb.from.id, Object.assign({}, stD || {}, { stage: 'cover' }));
+        await coverPendingSet(env, cb.from.id, ids[0]);
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'ابعت الصورة' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '🖼 ابعت صورة الغلاف دلوقتي (كصورة، مش كملف).' });
+        return;
+      }
+      if (kind === 'cvthumb') {
+        // أول صفحة من الملف: تليجرام نفسه بيولّد مصغّرة لأول صفحة، وهي اللي
+        // بتتحفظ وقت الإضافة. لو مش موجودة نقولها بصراحة ونطلب صورة.
+        let has = false;
+        try { has = Boolean(await coverTgGet(env, Number(ids[0]))); } catch (e) { has = false; }
+        await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: has ? 'الغلاف جاهز' : 'مفيش معاينة' });
+        await tg(env, 'sendMessage', { chat_id: chatId, text: has ? '✅ الغلاف متاخد من أول صفحة الملف.' : '⚠️ الملف مفيهوش معاينة أول صفحة. ابعت صورة الغلاف.' });
+        if (!has) await coverPendingSet(env, cb.from.id, ids[0]);
+        return;
+      }
+      await partsStateClear(env, cb.from.id);
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'تمام' });
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ اتسجل بدون غلاف، وهيفضل ظاهر بغلاف مؤقت.' });
+      return;
+    }
     if (/^p1_\d+$/.test(data) || /^pn_\d+$/.test(data)) {
       const bid = Number(data.split('_')[1]) || 0;
       const st0 = await partsStateGet(env, cb.from.id);
@@ -6293,6 +6368,50 @@ async function audioCount(env) {
 // description and the audio's own thumbnail as its cover.
 // استقبال جزء واحد من كتاب متعدد الأجزاء: نفس مسار الإضافة العادي، بس بعنوان
 // فيه رقم الجزء، وكل الأجزاء بتتجمع في نفس الحالة لحد ما العدد يكتمل.
+// تغيير عنوان كتاب اتسجل دلوقتي: الـoverlay هو السجل الحي، وD1 محاولة بعده.
+async function renameBookTitle(env, id, newTitle) {
+  try {
+    const rows = (await recentAddGet(env)) || [];
+    let hit = false;
+    const next = rows.map(r => {
+      if (Number(r && r[0]) !== Number(id)) return r;
+      hit = true;
+      const c = r.slice();
+      c[1] = newTitle;
+      if (!c[2] || String(c[2]).replace(/\.[A-Za-z0-9]{1,5}$/, '') === String(r[1] || '')) c[2] = newTitle;
+      return c;
+    });
+    if (hit) {
+      recentAddMem = { at: Date.now(), rows: next, pending: recentAddMem.pending || [] };
+      await kvPut(env, RECENT_ADD_KEY, JSON.stringify(next));
+    }
+  } catch (e) {}
+  try { await env.DB.prepare('UPDATE files SET title = ? WHERE id = ?').bind(String(newTitle), Number(id)).run(); } catch (e) {}
+}
+// بعد ما العنوان يتحدد: نكمل استلام الأجزاء، أو نروح لخطوة الغلاف.
+async function partsAfterTitle(env, chatId, uid, st, bid) {
+  const st0 = st || {};
+  const count = Math.max(1, Number(st0.count || 1));
+  const ids = Array.isArray(st0.ids) ? st0.ids : [bid];
+  const base = String(st0.base || '');
+  if (count > 1) {
+    await partsStateSet(env, uid, Object.assign({}, st0, { stage: 'collect', ids, base, need: count - 1, n: 1, count }));
+    await tg(env, 'sendMessage', { chat_id: chatId, text: '📥 ابعت ملفات باقي الأجزاء، ملف ورا ملف. هسمّي كل واحد «' + base + ' — الجزء ن».' });
+    return;
+  }
+  await partsStateSet(env, uid, Object.assign({}, st0, { stage: 'cover', ids, base, count: 1 }));
+  const one = count === 1;
+  await tg(env, 'sendMessage', {
+    chat_id: chatId,
+    text: '🖼 الغلاف:',
+    reply_markup: { inline_keyboard: [
+      [{ text: one ? 'ابعتلي الغلاف' : 'ابعتلي غلاف لكل الأجزاء', callback_data: 'cvsend_' + bid }],
+      [{ text: 'هات أول صفحة من الملف', callback_data: 'cvthumb_' + bid }],
+      [{ text: 'بدون غلاف', callback_data: 'cvnone_' + bid }],
+    ] },
+  });
+}
+
 async function ingestPart(env, chatId, msg, st, from) {
   const doc = msg.document || msg.audio || msg.video;
   if (!doc) return;
