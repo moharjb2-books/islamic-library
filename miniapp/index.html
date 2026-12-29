@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <link rel="preconnect" href="https://islamic-library-bot-v2.moharjb2.workers.dev" crossorigin>
 <link rel="dns-prefetch" href="https://islamic-library-bot-v2.moharjb2.workers.dev">
+<link rel="preconnect" href="https://islamic-library-bot-v2.moharjb2.workers.dev" crossorigin>
 <title>المكتبة الإسلامية الشاملة</title>
 <script async src="https://telegram.org/js/telegram-web-app.js" onerror="(function(){var s=document.createElement('script');s.src='telegram-web-app.js';s.onerror=function(){};document.head.appendChild(s);})()"></script>
 <style>
@@ -379,6 +380,8 @@ const MAX_IMG = 16;  // أول شاشة كاملة تبدأ مع بعض (كان 
 let imgActive = 0;
 const imgQueue = [];
 let imgPumpTimer = null;
+// الأغلفة اللي حمّلت خلاص: أي رسم جديد يحط src فورًا من غير شبكة (صفر وميض).
+window.COVER_OK = window.COVER_OK || new Set();
 function pumpImgs() {
   // الطابور زمني: كل ١٨٠ مللي يبدأ اللي بعده، ومش بيستنى حدث load —
   // غلاف بطيء واحد كان بيقفل الطابور كله.
@@ -393,15 +396,14 @@ function pumpImgs() {
         if (!el.__done) { el.__done = 1; imgActive--; if (ok) el.classList.add('loaded'); }
         pumpImgs();
       };
-      el.addEventListener('load', () => rel(true), { once: true });
+      el.addEventListener('load', () => { try { const id = el.getAttribute('data-id'); if (id) window.COVER_OK.add(String(id)); } catch (e) {} rel(true); }, { once: true });
       el.addEventListener('error', () => rel(false), { once: true });
       // مهلة أمان: لو الحدث ماوصلش، المكان بيتفك بعد ٦ ثواني.
       setTimeout(() => rel(false), 6000);
       el.src = el.dataset.src;
       delete el.dataset.src;
-      break;   // واحدة كل دورة
     }
-    if (imgQueue.length) imgPumpTimer = setTimeout(step, 90);
+    if (imgQueue.length) imgPumpTimer = setTimeout(step, 60);
   };
   imgPumpTimer = setTimeout(step, 0);
 }
@@ -418,7 +420,7 @@ const imgIO = ('IntersectionObserver' in window) ? new IntersectionObserver((ent
 // أول ٣ أغلفة فوق الشاشة: تبدأ فورًا وبأولوية عالية، من غير انتظار IntersectionObserver.
 function boostFirstCovers() {
   try {
-    const imgs = Array.from(document.querySelectorAll('.acover img[data-src]')).slice(0, 3);
+    const imgs = Array.from(document.querySelectorAll('.acover img[data-src]')).slice(0, 6);
     imgs.forEach(el => {
       el.setAttribute('fetchpriority', 'high');
       el.setAttribute('loading', 'eager');
@@ -457,7 +459,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798570017';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798570058';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -692,7 +694,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img data-src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onload="this.classList.add('loaded')" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img ${(window.COVER_OK && window.COVER_OK.has(String(f.id))) ? ('src="' + API + '/cover/book/' + f.id + '?v=' + APP_VERSION + '"') : ('data-src="' + API + '/cover/book/' + f.id + '?v=' + APP_VERSION + '"')} alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onload="this.classList.add('loaded')" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -979,7 +981,9 @@ async function loadLite() {
 }
 async function loadLatest(tryN) {
   const attempt = Number(tryN) || 0;
-  state.loading = true; render();
+  state.loading = true;
+  // لو فيه كروت مرسومة بالفعل (من lite أو كاش) مانمسحش الشاشة.
+  if (!(state.items && state.items.length)) render();
   let r = await api('/api/latest?nc=' + Date.now(), { cache: 'no-store' }).catch(() => null);
   if ((!r || r.error || !(r.items || []).length) && attempt < 2) {
     // فشل عابر مش «مفيش كتب»: بنعيد المحاولة قبل ما نقول تعذّر
