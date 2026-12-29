@@ -429,7 +429,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798567110';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798567299';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -897,6 +897,18 @@ async function doSearch() {
   state.items = r.items || []; state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null; state.counts = r.counts || null; state.suggestions = r.suggestions || null; state.external = r.external || null; state.blocked = !!r.blocked;
   state.loading = false;
   if (document.getElementById('results')) updateSearchResults(); else render();
+}
+// latest-lite: أول ٦ عناصر في طلب واحد صغير (~١ كيلو) — الكروت ترسم فورًا
+// وبعدها /api/latest الكامل يحدّث نفس القائمة.
+async function loadLite() {
+  try {
+    const r = await api('/api/latest-lite', { cache: 'default' }).catch(() => null);
+    const items = (r && r.items) || [];
+    if (!items.length) return;
+    if (state.items && state.items.length) return;   // الكامل سبقنا — مفيش داعي
+    state.items = items; state.loading = false; state.counts = null;
+    render();
+  } catch (e) {}
 }
 async function loadLatest(tryN) {
   const attempt = Number(tryN) || 0;
@@ -1806,6 +1818,7 @@ whenSdkReady(function () { sdkSetup(); (async function boot() {
     }
   }).catch(() => {});
   // قائمة الرئيسية تبدأ فورًا بالتوازي مع أي حاجة تانية.
+  loadLite();
   loadLatest();
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
