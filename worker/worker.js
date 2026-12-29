@@ -5532,6 +5532,10 @@ const HEX_RE = /\b[0-9a-f]{10,}\b/gi;
 function cleanDisplayTitle(t) {
   let s = String(t == null ? '' : t);
   if (!s) return '';
+  // محارف تحكم/تنسيق مخفية جاية من تليجرام (LRE/RLE/PDF/LRI/PDI/ZWSP/BOM):
+  // بتخلي العنوان يبان مقلوب أو غريب على بعض الأجهزة.
+  s = s.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
+  s = s.replace(/\s{2,}/g, ' ');
   s = s.replace(/\.[A-Za-z0-9]{1,5}\s*$/, ' ');
   s = s.replace(/[\r\n\t]+/g, ' ');
   s = s.replace(/[*_]+/g, ' ');
