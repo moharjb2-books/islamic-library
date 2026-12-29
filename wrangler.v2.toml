@@ -1,0 +1,37 @@
+name = "islamic-library-bot-v2"
+main = "worker/worker.js"
+compatibility_date = "2024-09-25"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "AUDIO_KV"
+id = "903edf4914b14ccb867bd7932ef825c0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "islamic-library-db"
+database_id = "6fe9db87-a8c7-4a20-9a42-70e3f59a0457"
+
+[vars]
+BOT_USERNAME = "ISLAMIC_BOOKS_LIBRbot"
+MAIN_CHANNEL = "cr_wrr"
+FORCED_CHANNELS = "cr_wrr"
+OWNER_ID = "8036989596"
+STORE_CHANNEL = "zad_audiobooks"
+MINIAPP_URL = "https://moharjb2-books.github.io/islamic-library/miniapp/"
+# Read-only deep health key for the monitor (GET /health/deep?key=...)
+# تم تدويره 2026-12-28. الأفضل يتحول لـsecret من لوحة Cloudflare.
+# Last row id folded into the static snapshot (snapshot/meta.json build).
+# Search merges D1 rows above this id on page 0 so post-build uploads show up.
+SNAP_MAX_ID = "110868"
+
+[triggers]
+crons = []
+
+[[durable_objects.bindings]]
+name = "FAV"
+class_name = "FavStore"
+
+[[migrations]]
+tag = "v1-fav"
+new_sqlite_classes = ["FavStore"]
