@@ -3994,6 +3994,25 @@ async function handleApi(env, request, path, ctx2) {
     return json({ files: meta.files || 0, channels: meta.channels || 0, snapshot: true });
   }
 
+  if (path === '/api/latest' && !(url.searchParams.get('q') || '').trim()) {
+    // «أحدث الإضافات» من ملف ثابت: صفوف السنابشوت + أحدث ما دخل المكتبة،
+    // بدون أي قراءة من D1.
+    try {
+      const per0 = Math.min(50, Math.max(5, parseInt(url.searchParams.get('per') || '', 10) || parseInt(settings.per_page, 10) || 10));
+      const off0 = Math.max(0, parseInt(url.searchParams.get('off') || '0', 10) || 0);
+      const latest = await snapGet('/latest.json').catch(() => null);
+      let rows = ((latest && latest.items) || []).map(snapRowFile).filter(f => !junkRow(f));
+      const ln = await snapGet('/latest_new.json').catch(() => null);
+      if (Array.isArray(ln) && ln.length) {
+        const live = ln.map(snapRowFile).filter(f => !junkRow(f));
+        const have = new Set(rows.map(x => titleKey(x.file_name || x.title)));
+        rows = live.filter(x => !have.has(titleKey(x.file_name || x.title))).concat(rows);
+      }
+      rows = await hideCoverless(env, rows);
+      const page = rows.slice(off0, off0 + per0);
+      return json({ items: page.map(publicFile), hasMore: off0 + per0 < rows.length, next: off0 + per0, counts: null });
+    } catch (e) {}
+  }
   if (path === '/api/search' || path === '/api/latest') {
     const q = stripLeadingBookWord((url.searchParams.get('q') || '').slice(0, 120));
     const ext = url.searchParams.get('ext') || 'all';
