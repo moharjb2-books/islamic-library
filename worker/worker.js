@@ -686,6 +686,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
         }
       } catch (e) { snapNote(); }
     }
+    rows = await filterDeleted(env, rows);
     return { items: rows.slice(scanFrom, scanFrom + limit), hasMore: scanFrom + limit < rows.length, counts: null };
   }
   if (!words.length) return { items: [], hasMore: false };
@@ -2694,6 +2695,22 @@ async function handleUpdate(env, update, ctx2) {
 
     let text = (msg.text || '').trim();
 
+    // /del: الأدمن يطلب الحذف باللينك. الحالة محفوظة ١٥ دقيقة في KV.
+    if (msg.chat.type === 'private' && /^\/del\s*$/.test(text)) {
+      if (!(await isAdmin(env, settings, from.id))) {
+        await tg(env, 'sendMessage', { chat_id: chatId, text: 'الحذف للمشرف فقط.' });
+        return;
+      }
+      await delStateSet(env, from.id);
+      await tg(env, 'sendMessage', { chat_id: chatId, text: '🗑 ابعت رابط الكتاب اللي عايز تحذفه (أو رقمه).' });
+      return;
+    }
+    if (msg.chat.type === 'private' && text && !text.startsWith('/') && (await delStateGet(env, from.id))) {
+      await delStateClear(env, from.id);
+      await handleDelTarget(env, settings, chatId, from, text);
+      return;
+    }
+
     // Groups: the bot stays silent unless the message starts with "بحث";
     // the rest of the message is the query. Private chat is unchanged.
     if (msg.chat.type === 'group' || msg.chat.type === 'supergroup') {
@@ -4110,6 +4127,7 @@ async function handleApi(env, request, path, ctx2) {
         rows = live.filter(x => !have.has(titleKey(x.file_name || x.title))).concat(rows);
       }
       rows = await hideCoverless(env, rows);
+      rows = await filterDeleted(env, rows);
       // إضافات اللحظة قبل السنابشوت، ومن غير قاعدة «مفيش كتاب بلا غلاف»: الكتاب
       // اللي الأدمن لسه ضايفه يظهر بغلاف مؤقت لحد ما صورته توصل.
       try {
@@ -4232,6 +4250,7 @@ async function handleApi(env, request, path, ctx2) {
     // التكرار: بالـid دايماً (رخيص ومبينقصش عدد الصفحة)، وبالعنوان على الصفحة
     // الأولى بس — لو شيلنا عناصر من صفحة داخلية بيبقى فيه فراغ بين الصفحات
     // والـnext بيقول رقم أكبر من اللي ظهر.
+    try { local = await filterDeleted(env, local); } catch (e) {}
     const byId = new Map();
     for (const it of local) if (it && !byId.has(Number(it.id))) byId.set(Number(it.id), it);
     local = [...byId.values()];
@@ -5669,6 +5688,124 @@ async function coverTgPut(env, id, fileId) {
 }
 // حالة «الكتاب اللي مستني غلاف» في KV: الـsettings في D1، ولو D1 مقفولة كان
 // الربط بين الصورة والكتاب بيضيع.
+// ---------- حذف كتاب بأمر /del ----------
+// الحذف لازم يشتغل حتى لو D1 مقفولة: قائمة المنع في KV هي المصدر الأول للفلترة،
+// وD1 محاولة بعدها. وكل حذف بيتسجل (مين، إمتى، اللينك) عشان يترجع لو احتاج.
+const DEL_IDS_KEY = 'del:ids';
+const DEL_LOG_KEY = 'del:log';
+let delKvCache = { at: 0, set: null };
+async function delKvSet(env) {
+  if (delKvCache.set && Date.now() - delKvCache.at < 60000) return delKvCache.set;
+  let arr = [];
+  try { const raw = await env.AUDIO_KV.get(DEL_IDS_KEY); if (raw) arr = JSON.parse(raw) || []; } catch (e) { arr = []; }
+  const set = new Set((Array.isArray(arr) ? arr : []).map(Number));
+  delKvCache = { at: Date.now(), set };
+  return set;
+}
+async function delKvAdd(env, id) {
+  try {
+    const set = await delKvSet(env);
+    set.add(Number(id));
+    delKvCache = { at: Date.now(), set };
+    await kvPut(env, DEL_IDS_KEY, JSON.stringify([...set].slice(-2000)));
+    return true;
+  } catch (e) { return false; }
+}
+async function delKvHas(env, id) {
+  try { const s = await delKvSet(env); return s.has(Number(id)); } catch (e) { return false; }
+}
+async function delLogAdd(env, rec) {
+  try {
+    const raw = await env.AUDIO_KV.get(DEL_LOG_KEY);
+    const arr = raw ? (JSON.parse(raw) || []) : [];
+    arr.unshift(rec);
+    await kvPut(env, DEL_LOG_KEY, JSON.stringify(arr.slice(0, 200)));
+  } catch (e) {}
+}
+async function delStateGet(env, uid) {
+  try { const st = await kvGet(env, 'delst:' + uid); return st && st.at ? st : null; } catch (e) { return null; }
+}
+async function delStateSet(env, uid) {
+  try { return await kvPut(env, 'delst:' + uid, JSON.stringify({ at: Date.now() }), { expirationTtl: 900 }); } catch (e) { return false; }
+}
+async function delStateClear(env, uid) {
+  try { return await kvPut(env, 'delst:' + uid, '{}', { expirationTtl: 30 }); } catch (e) { return false; }
+}
+// لينك t.me أو رقم: نطلّع منه (channel, message_id) أو id مباشر.
+function parseBookRef(t) {
+  const s0 = String(t || '').trim();
+  if (/^\d{1,12}$/.test(s0)) return { id: Number(s0) };
+  let m = /t\.me\/c\/(\d+)\/(\d+)/.exec(s0);
+  if (m) return { channel: m[1], msg: Number(m[2]) };
+  m = /t\.me\/([A-Za-z0-9_]{3,})\/(\d+)/.exec(s0);
+  if (m) return { channel: m[1].toLowerCase(), msg: Number(m[2]) };
+  m = /^(-100\d+|\d{5,})\/(\d+)$/.exec(s0);
+  if (m) return { channel: m[1].replace(/^-100/, ''), msg: Number(m[2]) };
+  return null;
+}
+async function snapFileById(env, id) {
+  try {
+    const lj = await snapGet('/latest.json').catch(() => null);
+    const rows = ((lj && lj.items) || []).map(snapRowFile);
+    const hit = rows.find(r => Number(r.id) === Number(id));
+    if (hit) return hit;
+  } catch (e) {}
+  try {
+    const ov = (await recentAddGet(env)).map(snapRowFile).find(r => Number(r.id) === Number(id));
+    if (ov) return ov;
+  } catch (e) {}
+  return null;
+}
+async function deleteBookById(env, id, row, from, link) {
+  const soft = await delKvAdd(env, id);
+  await delLogAdd(env, { id: Number(id), title: String((row && row.title) || '').slice(0, 200), channel: String((row && row.channel) || ''), link: String(link || '').slice(0, 300), by: from.id, at: Math.floor(Date.now() / 1000) });
+  let dbOk = false;
+  try {
+    await ensureDeletedTable(env);
+    await env.DB.prepare('INSERT OR REPLACE INTO deleted_books(id, title, channel, by_user, at) VALUES(?,?,?,?,?)')
+      .bind(Number(id), String((row && row.title) || ''), String((row && row.channel) || ''), from.id, Math.floor(Date.now() / 1000)).run();
+    await env.DB.prepare('DELETE FROM files WHERE id = ?').bind(Number(id)).run();
+    dbOk = true;
+  } catch (e) { dbOk = false; }
+  delIdsCache = { at: 0, set: new Set() };
+  return { soft, dbOk };
+}
+async function handleDelTarget(env, settings, chatId, from, text) {
+  const ref = parseBookRef(text);
+  if (!ref) {
+    await tg(env, 'sendMessage', { chat_id: chatId, text: 'مش عارف أقرا اللينك ده. ابعت رابط زي t.me/channel/123 أو رقم الكتاب.' });
+    return;
+  }
+  let row = null;
+  if (ref.id) {
+    try { row = await getFileById(env, ref.id); } catch (e) { row = null; }
+    if (!row) row = await snapFileById(env, ref.id);
+  } else {
+    try {
+      const r = await env.DB.prepare('SELECT id, title, channel, message_id FROM files WHERE (channel = ? OR channel = ?) AND message_id = ? LIMIT 1')
+        .bind(String(ref.channel || ''), '-' + String(ref.channel || ''), Number(ref.msg) || 0).first();
+      row = r || null;
+    } catch (e) { row = null; }
+  }
+  if (!row) {
+    await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب باللينك ده.' + (ref.channel ? '\n(لو الداتابيز مقفولة، جرّب تاني بعد ٢:٠٠ ص أو ابعت رقم الكتاب.)' : '') });
+    return;
+  }
+  const did = Number(row.id);
+  const res = await deleteBookById(env, did, row, from, text);
+  await tg(env, 'sendMessage', {
+    chat_id: chatId,
+    text: '🗑 اتحذف: ' + String(row.title || did).slice(0, 120) + '\n🆔 ' + did
+      + (res.dbOk ? '' : '\n(مسجل في قائمة الحذف؛ الداتابيز مقفولة فهيتشال منها بعد ٢:٠٠ ص)'),
+  });
+}
+async function filterDeleted(env, rows) {
+  try {
+    const set = await delKvSet(env);
+    if (!set.size) return rows;
+    return rows.filter(r => !set.has(Number(r && r.id)));
+  } catch (e) { return rows; }
+}
 // ---------- مسار الأجزاء ----------
 // الأدمن بيحدد إن الكتاب أكتر من جزء وكام جزء، والبوت يستقبل الملفات واحد ورا
 // التاني ويسمّي كل واحد «اسم الكتاب — الجزء ن»، وكلهم بنفس الغلاف.
