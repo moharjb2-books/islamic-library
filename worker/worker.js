@@ -4306,6 +4306,20 @@ async function handleApi(env, request, path, ctx2) {
   try { STORE_CH = String(settings.audio_store_channel || 'zad_audiobooks'); } catch (e) { STORE_CH = 'zad_audiobooks'; }
 
   if (path === '/api/stats') {
+    // عدد الأغلفة الحقيقية من المخزن الفعلي (سجل الأغلفة + عدّاد الصوتيات).
+    let _realCovers = 0, _realAudio = 0;
+    // الصفحات بتخدم بناءات مختلفة؛ بناخد أكبر رقم شفناه ونحفظه، فالعدّاد
+    // ماينزلش بسبب بناء قديم (زي عدّاد الكتب).
+    const CK2 = new Request('https://statscache.internal/covers-real-v1');
+    let _cachedCovers = 0;
+    try { const h2 = await caches.default.match(CK2); if (h2) _cachedCovers = Number(await h2.text()) || 0; } catch (e) {}
+    try {
+      const cj0 = await snapGet('/covers.json');
+      if (cj0 && typeof cj0 === 'object') _realCovers = Object.keys(cj0).filter(k => Number(k) < 900000000).length;
+    } catch (e) {}
+    if (_realCovers < _cachedCovers) _realCovers = _cachedCovers;
+    try { if (_realCovers > _cachedCovers) await caches.default.put(CK2, new Response(String(_realCovers))); } catch (e) {}
+    try { if (env.AUDIO_KV) _realAudio = Number(await env.AUDIO_KV.get('audio:covers_count')) || 0; } catch (e) {}
     // The number users see must be the real catalog, not a frozen snapshot:
     // read D1 live (cached 60s) and fall back to the snapshot only if D1 fails.
     try {
@@ -4359,15 +4373,16 @@ async function handleApi(env, request, path, ctx2) {
                                d1_writes: METRICS.d1_writes, do_ops: METRICS.do_ops,
                                covers_served: METRICS.covers, metrics_since: METRICS.since,
                                cover_sessions: await kvGet(env, 'cover:sessions').catch(() => null),
+                               covers_real: _realCovers, covers_audio_real: _realAudio,
                                del_version: Number((await env.AUDIO_KV.get('del:ver')) || 0) || 0,
                                dead_rows: (await deadTable()).length });
     } catch (e) {}
     try {
       const meta = await snapMeta();
-      if (meta && meta.files) return json({ files: meta.files, channels: meta.channels || 0, snapshot: true, deduped: false });
+      if (meta && meta.files) return json({ files: meta.files, covers_real: _realCovers, covers_audio_real: _realAudio, channels: meta.channels || 0, snapshot: true, deduped: false });
     } catch (e) {}
     const meta = await snapMeta();
-    return json({ files: meta.files || 0, channels: meta.channels || 0, snapshot: true });
+    return json({ files: meta.files || 0, covers_real: _realCovers, covers_audio_real: _realAudio, channels: meta.channels || 0, snapshot: true });
   }
 
   if (path === '/api/latest' && !(url.searchParams.get('q') || '').trim()) {
@@ -5939,8 +5954,50 @@ async function coverTgGet(env, id) {
     return (r && r.file_id) || '';
   } catch (e) { return ''; }
 }
+
+// أبعاد JPEG من أول كيلوبايتات: قراءة رأس SOF رخيصة ومابتكلفش حاجة.
+function jpegDims(buf) {
+  try {
+    const b = new Uint8Array(buf);
+    if (b.length < 4 || b[0] !== 0xFF || b[1] !== 0xD8) return null;
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xFF) { i++; continue; }
+      const m = b[i + 1];
+      if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+      const len = (b[i + 2] << 8) | b[i + 3];
+      if (len < 2) return null;
+      const isSOF = (m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) || (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF);
+      if (isSOF) {
+        const h = (b[i + 5] << 8) | b[i + 6];
+        const w = (b[i + 7] << 8) | b[i + 8];
+        return { w, h };
+      }
+      i += 2 + len;
+    }
+    return null;
+  } catch (e) { return null; }
+}
+// قاعدة محمد: مفيش غلاف أقل من 1200 بكسل عرض أو أقل من 80KB.
+const COVER_MIN_W = 1200, COVER_MIN_BYTES = 80 * 1024;
+async function coverTooSmall(env, fileId) {
+  try {
+    const gf = await tg(env, 'getFile', { file_id: String(fileId) });
+    const fp = gf && gf.result && gf.result.file_path;
+    if (!fp) return false;
+    const up = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + fp);
+    if (!up.ok) return false;
+    const buf = await up.arrayBuffer();
+    if (buf.byteLength < COVER_MIN_BYTES) return true;
+    const d = jpegDims(buf);
+    if (d && d.w < COVER_MIN_W) return true;
+    return false;
+  } catch (e) { return false; }
+}
 async function coverTgPut(env, id, fileId) {
   // KV الأول: الغلاف بيتخزن ويظهر فورًا حتى لو D1 مقفولة (حد القراءة/الكتابة).
+  // الفحص قبل الحفظ: أي غلاف تحت الحد ميترفضش وبنسيب الكتاب بلا غلاف بدل ما نخزّن رديء.
+  try { if (await coverTooSmall(env, fileId)) { coverTgErr = 'too_small'; return false; } } catch (e) {}
   let kvOk = false;
   try { kvOk = await kvPut(env, 'cover:' + Number(id), String(fileId)); } catch (e) { kvOk = false; }
   try {
@@ -7097,6 +7154,19 @@ async function d1Counts(env) {
   return v;
 }
 
+let audioIdCache = { at: 0, set: null };
+async function audioIdInSnap(id) {
+  const now = Date.now();
+  if (!audioIdCache.set || now - audioIdCache.at > 300000) {
+    let set = new Set();
+    try {
+      const j = await snapGet('/audio.json');
+      for (const b of ((j && j.books) || [])) set.add(Number(b.id));
+    } catch (e) { set = new Set(); }
+    audioIdCache = { at: now, set };
+  }
+  return audioIdCache.set.has(Number(id));
+}
 async function coverServe(env, ctx, bid, kind) {
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
       // كتاب محذوف: غلافه مايتعرضش.
@@ -7106,10 +7176,11 @@ async function coverServe(env, ctx, bid, kind) {
       if (kind === 'audio') {
         try {
           const akey = 'cover:a:' + bid;
-          const ckA = new Request('https://tgcover.internal/a/' + bid);
-          try { const hitA = await caches.default.match(ckA); if (hitA) return hitA; } catch (e) {}
           let afid = '';
           try { afid = (await env.AUDIO_KV.get(akey)) || ''; } catch (e) { afid = ''; }
+          // مفتاح الكاش بيشيل بصمة الـfile_id: الغلاف البديل بيظهر فورًا بدل القديم.
+          const ckA = new Request('https://tgcover.internal/a/' + bid + (afid ? '/' + String(afid).slice(-12) : ''));
+          try { const hitA = await caches.default.match(ckA); if (hitA) return hitA; } catch (e) {}
           if (!afid) {
             try {
               const ab = await env.DB.prepare('SELECT cover_file_id FROM audio_books WHERE id = ?').bind(bid).first();
@@ -7129,7 +7200,9 @@ async function coverServe(env, ctx, bid, kind) {
             }
           }
         } catch (e) {}
-        // مفيش غلاف صوتي: كارت تصميم فيه اسم الكتاب + «كتاب صوتي» — مش صفحة PDF.
+        // مؤقت (أمر الأب ٢٩/١٢): كارت SVG بديل لحد ما كل صوتي ياخد صورته الأصلية،
+        // عشان مفيش كتاب يظهر بلا صورة في الميني آب. الاستبدال واحد-بواحد عبر
+        // `cover:a:<id>`. لما العدّاد يخلص: شيل الفرع ده وخليه 404 (قاعدة محمد).
         try {
           let b = null;
           try { b = await kvAudioBook(env, bid); } catch (e) { b = null; }
@@ -7144,9 +7217,12 @@ async function coverServe(env, ctx, bid, kind) {
       // Telegram-stored cover first: free, unlimited, and independent of the
       // Durable Object space that kept running out.
       try {
-        const ck = new Request('https://tgcover.internal/' + bid);
+        // مفتاح الكاش بيشيل بصمة الـfile_id: لما الغلاف يتبدل بجودة أعلى،
+        // الصورة القديمة المتكاشة مايفضلش يخدمها ٢٤ ساعة.
+        const fid0 = await coverTgGet(env, bid);
+        const ck = new Request('https://tgcover.internal/' + bid + (fid0 ? '/' + String(fid0).slice(-12) : ''));
         try { const hit = await caches.default.match(ck); if (hit) return hit; } catch (e) {}
-        const fid = await coverTgGet(env, bid);
+        const fid = fid0;
         if (fid) {
           const gf = await tg(env, 'getFile', { file_id: fid });
           const fp = gf && gf.result && gf.result.file_path;
@@ -7295,6 +7371,10 @@ async function handleFetch(request, env, ctx) {
           isAudio = !!ar;
         }
       } catch (e) { isAudio = false; }
+      if (wantAudio && !isAudio) {
+        // الكتب الصوتية اللي مالهاش صف في D1 لسه كتب صوتية: بنتحقق من لقطة الصوت.
+        try { if (await audioIdInSnap(sid)) isAudio = true; } catch (e) {}
+      }
       if (wantAudio !== isAudio) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
       return coverServe(env, ctx, sid, wantAudio ? 'audio' : 'book');
     }
