@@ -1717,7 +1717,8 @@ function sdkSetup() {
   // رجوع المستخدم من الشات للميني آب: تحديث هادي من غير إعادة تحميل
   try {
     if (t.onEvent) t.onEvent('activated', function () {
-      api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
+      // من غير initData مفيش مستخدم: الطلب ده كان بيضرب Durable Object ببلاش
+  if (!isNoInit()) api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
     });
   } catch (e) {}
 }
