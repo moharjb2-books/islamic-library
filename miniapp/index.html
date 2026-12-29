@@ -429,7 +429,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798567454';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798567499';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -906,7 +906,11 @@ async function loadLite() {
     const items = (r && r.items) || [];
     if (!items.length) return;
     if (state.items && state.items.length) return;   // الكامل سبقنا — مفيش داعي
-    state.items = items; state.loading = false; state.counts = null;
+    // نفس تنظيف العنوان اللي بيحصل في المسار الكامل: امتداد وشرطات سفلية ومحارف اتجاه.
+    state.items = items.map(f => ({ ...f,
+      title: String(f.title || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+        .replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim() }));
+    state.loading = false; state.counts = null;
     render();
   } catch (e) {}
 }
