@@ -4632,6 +4632,7 @@ async function handleApi(env, request, path, ctx2) {
     if (!user) return json({ error: 'unauthorized' }, 401);
     const fid = parseInt(body.file_id, 10);
     if (!fid) return json({ error: 'bad file_id' }, 400);
+    if (await delKvHas(env, fid)) return json({ error: 'not_found', message: 'الكتاب مش موجود دلوقتي.' }, 404);
     if (await bumpCounter('sendfile', user.id, 40)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
     }
@@ -4669,6 +4670,7 @@ async function handleApi(env, request, path, ctx2) {
     const fid = parseInt(body.file_id, 10);
     const bid = parseInt(body.book_id, 10);
     if (!fid) return json({ error: 'bad file_id' }, 400);
+    if (kind !== 'audio' && (await delKvHas(env, fid))) return json({ error: 'not_found', message: 'الكتاب مش موجود دلوقتي.' }, 404);
     if (await bumpCounter('dl', user.id, 60)) {
       return json({ error: 'rate_limited', message: 'عدد كبير من الطلبات. انتظر شوية وجرّب تاني.' }, 429);
     }
@@ -4707,6 +4709,7 @@ async function handleApi(env, request, path, ctx2) {
     const kind = String(body.kind || q.get('kind') || 'book');
     const bid = parseInt(body.book_id || q.get('book_id') || '0', 10);
     if (!fid) return json({ error: 'bad id' }, 400);
+    if (kind !== 'audio' && (await delKvHas(env, fid))) return json({ error: 'not_found', message: 'الكتاب مش موجود دلوقتي.' }, 404);
     let row = null, key = '';
     if (kind === 'audio') {
       if (!bid) return json({ error: 'bad book_id' }, 400);
