@@ -1686,8 +1686,7 @@ async function deferWrite(env, kind, payload) {
     if (!env.AUDIO_KV) return false;
     const day = utcDay();
     const key = 'defer:' + day + ':' + kind + ':' + Date.now() + Math.random().toString(36).slice(2, 7);
-    await env.AUDIO_KV.put(key, JSON.stringify(payload || {}), { expirationTtl: 172800 });
-    return true;
+    return await kvPut(env, key, JSON.stringify(payload || {}), { expirationTtl: 172800 });
   } catch (e) { return false; }
 }
 async function mayWriteNonEssential(env) {
@@ -3982,7 +3981,7 @@ async function handleApi(env, request, path, ctx2) {
       try { wg = await writeGuard(env); } catch (e) {}
       if (files) return json({ files, channels, snapshot: true, deduped: false,
                                write_used: wg.used, write_limit: wg.limit, guard_tripped: wg.tripped,
-                               kv_reads: METRICS.kv_reads, d1_reads: METRICS.d1_reads,
+                               kv_reads: METRICS.kv_reads, kv_writes: METRICS.kv_writes, kv_write_cap: KV_WRITE_CAP, d1_reads: METRICS.d1_reads,
                                d1_writes: METRICS.d1_writes, do_ops: METRICS.do_ops,
                                covers_served: METRICS.covers, metrics_since: METRICS.since });
     } catch (e) {}
@@ -5388,7 +5387,18 @@ async function coverJsonMap() {
   return coverJsonCache.map;
 }
 // عدّادات داخلية على مستوى الـisolate: أدق من تحليلات Cloudflare ومش محتاجة صلاحيات.
-const METRICS = { kv_reads: 0, d1_reads: 0, d1_writes: 0, do_ops: 0, covers: 0, since: Date.now() };
+const METRICS = { kv_reads: 0, kv_writes: 0, d1_reads: 0, d1_writes: 0, do_ops: 0, covers: 0, since: Date.now() };
+// سقف كتابة KV = ٥٠٠/يوم (الحد الحقيقي ١٠٠٠). فوقه بنشتغل من Pages بدل KV.
+const KV_WRITE_CAP = 500;
+async function kvPut(env, key, val, opts) {
+  try {
+    if (!env.AUDIO_KV) return false;
+    if (METRICS.kv_writes >= KV_WRITE_CAP) return false;
+    METRICS.kv_writes++;
+    await env.AUDIO_KV.put(key, val, opts);
+    return true;
+  } catch (e) { return false; }
+}
 const coverShardCache = new Map();
 // قاعدة محمد: مفيش كتاب جديد يظهر من غير غلاف حقيقي. أي صف اتضاف بعد
 // GATE_TS ومفيش له غلاف بيتشال من العرض (مش من القاعدة) لحد ما غلافه يتعمل.
