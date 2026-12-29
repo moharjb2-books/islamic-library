@@ -4056,6 +4056,8 @@ async function handleApi(env, request, path, ctx2) {
       const hid = await hiddenTable();
       if (hid.length) local = local.filter(x => !idHidden(hid, Number(x && x.id)));
     } catch (e) {}
+    // مفيش كتاب جديد بلا غلاف يظهر للمستخدم
+    try { local = await hideCoverless(env, local); } catch (e) {}
     // العدّاد لازم يتحسب بعد إزالة التكرار (اللي بيحصل فوق بعد حساب العدّاد)،
     // وإلا بيعدّ صفوف مش ظاهرة للمستخدم.
     if (counts && typeof counts === 'object' && !counts.capped && counts.all != null) {
@@ -5328,6 +5330,23 @@ async function coverJsonMap() {
   return coverJsonCache.map;
 }
 const coverShardCache = new Map();
+// قاعدة محمد: مفيش كتاب جديد يظهر من غير غلاف حقيقي. أي صف اتضاف بعد
+// GATE_TS ومفيش له غلاف بيتشال من العرض (مش من القاعدة) لحد ما غلافه يتعمل.
+const NEW_COVER_GATE = 1798500000;   // 29 ديسمبر 2026 ~02:00 القاهرة
+async function hideCoverless(env, rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const out = [];
+  for (const r of rows) {
+    const ts = Number(r && r.created_at) || 0;
+    if (ts && ts >= NEW_COVER_GATE) {
+      let has = false;
+      try { has = Boolean(await coverTgGet(env, Number(r.id))); } catch (e) { has = false; }
+      if (!has) continue;
+    }
+    out.push(r);
+  }
+  return out;
+}
 async function coverTgGet(env, id) {
   // المخزن الحي (KV) الأول: أي غلاف جديد يشتغل فورًا من غير ديبلوي.
   // مفتاح واحد لكل كتاب للأحدث، وخريطة شرائح (covers:shard:<n>) للباقي —
