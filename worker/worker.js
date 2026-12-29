@@ -1616,7 +1616,11 @@ async function searchStatsRow(env) {
 // non-essential writes stop at the budget line, while search, delivery and the
 // admin panel keep working because they read the snapshot and cached counts.
 const D1_WRITE_CAP = 100000;
-const WRITE_BUDGET = 75000;  // 75% of the daily cap
+// حد D1 اليومي للكتابة (Free tier) = ١٠٠ ألف. بنوقف عند ٨٠٪ ومنبه عند ٧٠٪.
+const WRITE_LIMIT = 100000;
+const WRITE_TRIP = Math.floor(WRITE_LIMIT * 0.8);    // 80,000
+const WRITE_ALERT = Math.floor(WRITE_LIMIT * 0.7);   // 70,000
+const WRITE_BUDGET = WRITE_TRIP;  // 80% of the daily cap
 let writeUsageCache = { at: 0, used: 0, day: '' };
 function utcDay() { return new Date().toISOString().slice(0, 10); }
 async function writeUsed(env) {
@@ -1641,6 +1645,21 @@ async function addWriteUsage(env, n) {
 // Non-essential writes (search log, last_seen, crawler ingest) are allowed only
 // below the budget line. Everything a user needs to search and download is
 // read-only or served from the static snapshot.
+// حاجز الكتابة: بيرجع حالة العدّاد، وبيحوّل أي كتابة فوق الحد لطابور بكرة
+// بدل ما تفشل للمستخدم بخطأ داخلي.
+async function writeGuard(env) {
+  const used = await writeUsed(env);
+  return { used, limit: WRITE_LIMIT, tripped: used >= WRITE_TRIP, alert: used >= WRITE_ALERT };
+}
+async function deferWrite(env, kind, payload) {
+  try {
+    if (!env.AUDIO_KV) return false;
+    const day = utcDay();
+    const key = 'defer:' + day + ':' + kind + ':' + Date.now() + Math.random().toString(36).slice(2, 7);
+    await env.AUDIO_KV.put(key, JSON.stringify(payload || {}), { expirationTtl: 172800 });
+    return true;
+  } catch (e) { return false; }
+}
 async function mayWriteNonEssential(env) {
   return (await writeUsed(env)) < WRITE_BUDGET;
 }
@@ -3467,6 +3486,15 @@ async function ingestAllowed(env, channel) {
 }
 
 async function upsertFile(env, f) {
+  // حاجز الـ٨٠٪: فوق الحد مفيش كتابة على D1 — الصف يروح طابور بكرة في KV،
+  // والمستدعي يشوف ok بدل خطأ داخلي.
+  try {
+    const g = await writeGuard(env);
+    if (g.tripped) {
+      const queued = await deferWrite(env, 'file', f);
+      return { deferred: true, queued };
+    }
+  } catch (e) {}
   // صف بلا رسالة مصدر (message_id = 0) ممنوع يدهس صف موجود بنفس العنوان:
   // ده كان بيخلي رفع تاني بنفس الاسم يكتب فوق كتاب قديم ويضيّع رابطه.
   if (!Number(f.message_id || 0)) {
@@ -3914,7 +3942,10 @@ async function handleApi(env, request, path, ctx2) {
       // القنوات من السنابشوت مش من D1: القراءة ممنوعة تعتمد على قاعدة البيانات.
       let channels = 0;
       try { const m = await snapMeta(); channels = Number(m && m.channels) || 0; } catch (e) { channels = 0; }
-      if (files) return json({ files, channels, snapshot: true, deduped: false });
+      let wg = { used: 0, limit: WRITE_LIMIT, tripped: false };
+      try { wg = await writeGuard(env); } catch (e) {}
+      if (files) return json({ files, channels, snapshot: true, deduped: false,
+                               write_used: wg.used, write_limit: wg.limit, guard_tripped: wg.tripped });
     } catch (e) {}
     try {
       const meta = await snapMeta();
