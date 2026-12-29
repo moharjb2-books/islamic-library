@@ -357,6 +357,9 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   border-radius: 0 0 28px 28px; padding: 22px 20px 26px; color: var(--on-brand); }
 .admin-hero h1 { font-size: 23px; }
 .admin-hero .sub { font-size: 13px; opacity: .85; margin-top: 5px; }
+.skl{height:12px;border-radius:6px;background:linear-gradient(90deg,#00000010,#0000001f,#00000010);background-size:200% 100%;animation:skp 1.1s linear infinite;margin:7px 0}
+.skl-t{height:16px;width:82%}.skl-s{width:46%}.skl-b{height:26px;width:64%}.skc{background:linear-gradient(90deg,#00000010,#0000001f,#00000010);background-size:200% 100%;animation:skp 1.1s linear infinite}
+@keyframes skp{0%{background-position:200% 0}100%{background-position:-200% 0}}
 </style>
 </head>
 <body>
@@ -384,9 +387,22 @@ function pumpImgs() {
     delete el.dataset.src;
   }
 }
+// اللي داخل الشاشة بس يتحمّل أول، والباقي مع النزول (IntersectionObserver).
+const imgIO = ('IntersectionObserver' in window) ? new IntersectionObserver((ents) => {
+  for (const e of ents) {
+    if (!e.isIntersecting) continue;
+    imgIO.unobserve(e.target);
+    const el = e.target;
+    if (!el.__q && el.dataset.src && el.isConnected) { el.__q = 1; imgQueue.push(el); }
+  }
+  pumpImgs();
+}, { rootMargin: '300px 0px', threshold: 0.01 }) : null;
 function enqueueImgs(root) {
   const scope = root && root.querySelectorAll ? root : document;
-  scope.querySelectorAll('img[data-src]').forEach(el => { if (!el.__q) { el.__q = 1; imgQueue.push(el); } });
+  scope.querySelectorAll('img[data-src]').forEach(el => {
+    if (el.__q || el.__io) return;
+    if (imgIO) { el.__io = 1; imgIO.observe(el); } else { el.__q = 1; imgQueue.push(el); }
+  });
   pumpImgs();
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -411,7 +427,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798565337';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798566601';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -588,16 +604,24 @@ window.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeLb
 
 
 // الغلاف الناقص بيتسجل مرة واحدة، فمش بنعيد الطلب له كل مرة.
+// كاش تشخيصي بس: صلاحية ساعة، وبيتمسح مع تغيير نسخة الميني آب.
+// ومش بيمنع أي طلب — الغلاف بيتطلب دايماً، والبديل بيجي من onerror.
+const MISS_TTL = 3600 * 1000;
+const MISS_KEY = 'cover_miss_' + APP_VERSION;
+try { localStorage.removeItem('cover_miss'); } catch (e) {}
 function coverMissList() {
-  try { return JSON.parse(localStorage.getItem('cover_miss') || '[]'); } catch (e) { return []; }
+  try {
+    const a = JSON.parse(localStorage.getItem(MISS_KEY) || '[]');
+    const now = Date.now();
+    return (Array.isArray(a) ? a : []).filter(x => x && x.t && (now - x.t) < MISS_TTL).map(x => x.k);
+  } catch (e) { return []; }
 }
-window.coverMissed = function(kind, id) {
-  return coverMissList().indexOf(kind + ':' + id) >= 0;
-};
+window.coverMissed = function() { return false; };
 window.markCoverMiss = function(kind, id) {
   try {
-    const a = coverMissList(); const k = kind + ':' + id;
-    if (a.indexOf(k) < 0) { a.push(k); localStorage.setItem('cover_miss', JSON.stringify(a.slice(-800))); }
+    const a = coverMissList().filter(k => k !== kind + ':' + id).map(k => ({ k: k, t: Date.now() }));
+    a.push({ k: kind + ':' + id, t: Date.now() });
+    localStorage.setItem(MISS_KEY, JSON.stringify(a.slice(-400)));
   } catch (e) {}
 };
 window.coverFallback = function(img) {
@@ -638,7 +662,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img data-src="${coverMissed('book', f.id) ? coverSvg(f.title, f.id) : API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img data-src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -1059,7 +1083,18 @@ function audioFavsHtml() {
         </div>${coverHtml({ id: x.id, title: x.title, cover: '/cover/audio/' + x.id }, 'bc')}</div>`).join('')
     + `</div>`;
 }
+// سكيليتون: الشكل يبان فورًا والبيانات تكمل بعده.
+function skeletonHtml(n) {
+  let h = '';
+  for (let i = 0; i < n; i++) {
+    h += '<div class="card sk"><div class="info">'
+      + '<div class="skl skl-t"></div><div class="skl skl-s"></div><div class="skl skl-b"></div>'
+      + '</div><div class="acover bc skc"></div></div>';
+  }
+  return '<div class="skwrap">' + h + '</div>';
+}
 function resultsHtml() {
+  if (state.loading && (!state.items || !state.items.length)) return skeletonHtml(8);
   if (state.loading) return `<div class="spin">جارٍ البحث...</div>`;
   // المفضلة الصوتية بتظهر مع قائمة PDF المفضلة، مش بدلها
   const afPre = (state.tab === 'favs' || state.favOnly) ? audioFavsHtml() : '';
