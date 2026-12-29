@@ -2197,6 +2197,9 @@ function prettyTitle(t) {
   x = x.replace(/\.[a-z0-9]{2,5}$/i, '');
   x = x.replace(/^[A-Za-z]{3,}\d{3,}[_\s-]+/, '');
   x = x.replace(/[_{}]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // «جلد_1» و«جزء 2» لازم يبقوا «المجلد ١» و«الجزء ٢» — الاسم الخام مايتعرضش.
+  x = x.replace(/\bجلد\s*(\d+|[٠-٩]+)/g, 'المجلد $1').replace(/\bجزء\s*(\d+|[٠-٩]+)/g, 'الجزء $1');
+  x = x.replace(/\s+/g, ' ').trim();
   return x || String(t || '');
 }
 
@@ -2702,7 +2705,7 @@ async function handleUpdate(env, update, ctx2) {
       // أول سؤال بعد استلام الملف: كام جزء؟ (أمر محمد 29 ديسمبر)
       if (overlayOk && ovId) {
         try {
-          await partsStateSet(env, from.id, { stage: 'count', ids: [ovId], base: bt, ext: ext0 });
+          await partsStateSet(env, from.id, { stage: 'count', ids: [ovId], base: prettyTitle(bt), ext: ext0 });
           const r1 = [], r2 = [];
           for (let n = 1; n <= 6; n++) (n <= 3 ? r1 : r2).push({ text: n === 1 ? 'جزء واحد' : String(n), callback_data: 'pc' + ovId + '_' + n });
           await tg(env, 'sendMessage', {
@@ -2785,6 +2788,23 @@ async function handleUpdate(env, update, ctx2) {
       await delStateSet(env, from.id);
       await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ تمام. ابعت رابط الكتاب اللي عايز تحذفه (أو رقمه).' });
       return;
+    }
+    // حالة انتظار عنوان جديد للكتاب: أي نص هو العنوان — قبل أي معالج لينك أو /del.
+    if (msg.chat.type === 'private' && text && !text.startsWith('/')) {
+      try {
+        const stW = await partsStateGet(env, from.id);
+        if (stW && stW.stage === 'title_wait') {
+          const nt = prettyTitle(text);
+          if (nt.length >= 2) {
+            const idsW = Array.isArray(stW.ids) ? stW.ids : [];
+            for (const idW of idsW) { try { await renameBookTitle(env, Number(idW), nt); } catch (e) {} }
+            await partsStateSet(env, from.id, Object.assign({}, stW, { base: nt, stage: 'title' }));
+            await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ العنوان بقى: «' + nt + '»' });
+            await partsAfterTitle(env, chatId, from.id, Object.assign({}, stW, { base: nt }), idsW[0] || 0);
+            return;
+          }
+        }
+      } catch (e) {}
     }
     if (msg.chat.type === 'private' && text && !text.startsWith('/') && (await delStateGet(env, from.id))) {
       await delStateClear(env, from.id);
