@@ -3054,6 +3054,31 @@ async function handleUpdate(env, update, ctx2) {
       return;
     }
 
+    // لينك كتاب (من زرار المشاركة أو من أي حد): نعرض الكتاب وزرار التحميل بدل
+    // ما نقول «مش عارف أقرا اللينك ده».
+    if (msg.chat.type === 'private' && text && /t\.me\/|start=(?:book_|dl_)/i.test(text) && !/^\/del\b/.test(text)) {
+      const ref = parseBookRef(text);
+      if (ref && ref.id) {
+        let row = null;
+        try { row = await getFileById(env, ref.id); } catch (e) { row = null; }
+        if (!row) row = await snapFileById(env, ref.id);
+        if (row) {
+          const pub = publicFile(row);
+          const dl = 'https://t.me/' + (env.BOT_USERNAME || 'ISLAMIC_BOOKS_LIBRbot') + '?start=dl_' + ref.id;
+          await tg(env, 'sendMessage', {
+            chat_id: chatId,
+            text: '📕 ' + String(pub.title || '').slice(0, 120)
+              + (pub.author ? '\n✍️ ' + pub.author : '')
+              + '\n📎 ' + String(pub.ext || '').toUpperCase() + ' · ' + String(pub.size || ''),
+            reply_markup: { inline_keyboard: [[{ text: '⬇️ تحميل الكتاب', url: dl }]] },
+          });
+          return;
+        }
+      }
+      await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب باللينك ده.' });
+      return;
+    }
+
     if (text && !text.startsWith('/')) {
       // Plain search in chat
       if (text.length > 200) text = text.slice(0, 200);
@@ -5872,6 +5897,9 @@ async function delStateClear(env, uid) {
 function parseBookRef(t) {
   const s0 = String(t || '').trim();
   if (/^\d{1,12}$/.test(s0)) return { id: Number(s0) };
+  // لينك البوت نفسه: ?start=book_<id> أو ?start=dl_<id>
+  let sb = /start=(?:book_|dl_)(\d{1,12})/.exec(s0);
+  if (sb) return { id: Number(sb[1]) };
   let m = /t\.me\/c\/(\d+)\/(\d+)/.exec(s0);
   if (m) return { channel: m[1], msg: Number(m[2]) };
   m = /t\.me\/([A-Za-z0-9_]{3,})\/(\d+)/.exec(s0);
