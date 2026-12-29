@@ -375,7 +375,7 @@ const API = 'https://islamic-library-bot-v2.moharjb2.workers.dev';
 // ---------- تحميل الأغلفة بطابور (أقصى ٤ صور متوازية) ----------
 // الصفحة كانت بتفتح ٢٠ صورة مرة واحدة (بعضها ١.٥ ميجا) فتفضل «جارٍ البحث…»
 // ثواني. الطابور بيرسم الكروت فورًا والمكان المؤقت بيفضل لحد ما الصورة تجهز.
-const MAX_IMG = 6;   // أول ٦ كروت (أول شاشة) تبدأ مع بعض
+const MAX_IMG = 10;  // أول شاشة كاملة تبدأ مع بعض (كان ٦ فكانت الأغلفة تتأخر)
 let imgActive = 0;
 const imgQueue = [];
 let imgPumpTimer = null;
@@ -401,7 +401,7 @@ function pumpImgs() {
       delete el.dataset.src;
       break;   // واحدة كل دورة
     }
-    if (imgQueue.length) imgPumpTimer = setTimeout(step, 180);
+    if (imgQueue.length) imgPumpTimer = setTimeout(step, 120);
   };
   imgPumpTimer = setTimeout(step, 0);
 }
@@ -457,7 +457,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798569491';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798569939';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -894,6 +894,20 @@ async function loadMore() {
   state.items = state.items.concat(more);
   state.hasMore = r.hasMore; state.next = r.next != null ? r.next : null;
   state.external = r.external || null;
+  // إضافة بس: الكروت الموجودة وأغلفتها بتفضل زي ما هي، والجديدة تتحمّل ورا بعضها.
+  const list = document.querySelector('#results .list');
+  if (list) {
+    let added = false;
+    try { added = mergeIntoList(more); } catch (e) { added = false; }
+    if (added) {
+      const btn2 = document.getElementById('moreBtn');
+      if (btn2) {
+        if (state.hasMore) { btn2.disabled = false; btn2.textContent = 'عرض المزيد ⬇ (' + state.items.length + ' معروضة)'; }
+        else btn2.remove();
+      }
+      return;
+    }
+  }
   if (document.getElementById('results')) updateSearchResults(); else render();
 }
 
