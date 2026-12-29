@@ -6,6 +6,15 @@ cd /home/sandbox/islamic-library
 set -a; . ./deploy-secrets.env; set +a
 export CLOUDFLARE_API_TOKEN="$CF_WORKERS_TOKEN"
 # الميني آب بيتخدم من GitHub Pages: لازم يتدفع قبل البوابة
+# رقم نسخة الميني آب بيتغير مع كل نشر: روابط الأغلفة بتشيله، فكل نشر
+# بيجبر المتصفح يجيب الغلاف من جديد بدل ما يفضل على كاش قديم.
+python3 - <<'PYV'
+import re,time
+p='miniapp/index.html'; s=open(p).read()
+v='v%d'%int(time.time())
+s2=re.sub(r"const APP_VERSION = '[^']*'", "const APP_VERSION = '%s'"%v, s, count=1)
+if s2!=s: open(p,'w').write(s2)
+PYV
 if ! git diff --quiet || ! git diff --cached --quiet; then
   git add -A && git commit -q -m "deploy: $(date +%Y-%m-%dT%H:%M)" && echo "committed"
 fi
