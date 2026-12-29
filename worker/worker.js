@@ -6033,11 +6033,8 @@ async function handleDelTarget(env, settings, chatId, from, text) {
   }
   const did = Number(row.id);
   const res = await deleteBookById(env, did, row, from, text);
-  await tg(env, 'sendMessage', {
-    chat_id: chatId,
-    text: '🗑 اتحذف: ' + String(row.title || did).slice(0, 120) + '\n🆔 ' + did
-      + (res.dbOk ? '' : '\n(مسجل في قائمة الحذف؛ الداتابيز مقفولة فهيتشال منها بعد ٢:٠٠ ص)'),
-  });
+  const cleanT = cleanDisplayTitle(String(row.title || row.file_name || did)).slice(0, 120);
+  await tg(env, 'sendMessage', { chat_id: chatId, text: '🗑 اتحذف من المكتبة: ' + cleanT });
 }
 async function filterDeleted(env, rows) {
   try {
@@ -6997,6 +6994,8 @@ async function d1Counts(env) {
 
 async function coverServe(env, ctx, bid) {
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
+      // كتاب محذوف: غلافه مايتعرضش.
+      try { if (await delKvHas(env, bid)) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } }); } catch (e) {}
       // A real cover collected from the book itself (first page) or from the
       // source post's photo wins over anything generated.
       // Telegram-stored cover first: free, unlimited, and independent of the
