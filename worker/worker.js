@@ -7041,6 +7041,14 @@ async function coverServe(env, ctx, bid, kind) {
             }
           }
         } catch (e) {}
+        // مفيش غلاف صوتي: كارت تصميم فيه اسم الكتاب + «كتاب صوتي» — مش صفحة PDF.
+        try {
+          let b = null;
+          try { b = await kvAudioBook(env, bid); } catch (e) { b = null; }
+          if (!b) { try { b = await env.DB.prepare('SELECT id, title, author FROM audio_books WHERE id = ?').bind(bid).first(); } catch (e) { b = null; } }
+          const t0 = cleanDisplayTitle((b && b.title) || 'كتاب صوتي') || 'كتاب صوتي';
+          return bookCover({ id: bid, title: t0, author: String((b && b.author) || ''), ext: 'كتاب صوتي' });
+        } catch (e) {}
         return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
       }
       // A real cover collected from the book itself (first page) or from the
