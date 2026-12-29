@@ -376,7 +376,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798532598';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798532692';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -840,7 +840,7 @@ async function doSearch() {
 async function loadLatest(tryN) {
   const attempt = Number(tryN) || 0;
   state.loading = true; render();
-  let r = await api('/api/latest').catch(() => null);
+  let r = await api('/api/latest?nc=' + Date.now(), { cache: 'no-store' }).catch(() => null);
   if ((!r || r.error || !(r.items || []).length) && attempt < 2) {
     // فشل عابر مش «مفيش كتب»: بنعيد المحاولة قبل ما نقول تعذّر
     await new Promise(res => setTimeout(res, 900));
