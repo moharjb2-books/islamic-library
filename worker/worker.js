@@ -675,6 +675,17 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
         }
       } catch (e) { snapNote(); }
     }
+    // إضافات اللحظة من الـoverlay: كتاب الأدمن اتضاف بعد بناء السنابشوت.
+    if (!scanFrom) {
+      try {
+        const ov = (await recentAddGet(env)).map(snapRowFile).filter(f => !junkRow(f) && extFilterOk(f.ext, ext, includeAudio));
+        if (ov.length) {
+          const have = new Set(rows.map(x => titleKey(x.file_name || x.title)));
+          const keep = ov.filter(x => !have.has(titleKey(x.file_name || x.title)));
+          if (keep.length) rows = keep.concat(rows);
+        }
+      } catch (e) { snapNote(); }
+    }
     return { items: rows.slice(scanFrom, scanFrom + limit), hasMore: scanFrom + limit < rows.length, counts: null };
   }
   if (!words.length) return { items: [], hasMore: false };
@@ -2592,32 +2603,49 @@ async function handleUpdate(env, update, ctx2) {
         queued = await queueIngestRetry(env, row);
       }
       const bt = title.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+      // الغلاف الأول: تليجرام بيولّد صورة مصغّرة لأول صفحة من الملف نفسه، فبنحفظ
+      // file_id بتاعها كغلاف من غير ما نخزن أي بايت عندنا.
+      let coverOk = false;
+      if (stored && newFileId) {
+        try {
+          const th = doc.thumb || (Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
+          if (th && th.file_id) coverOk = await coverTgPut(env, newFileId, th.file_id);
+        } catch (e) { coverOk = false; }
+      }
+      // إضافة اللحظة: الصف بيتكتب في الـoverlay عشان يظهر في «أحدث الإضافات»
+      // والبحث في نفس اللحظة، من غير ما يستنى تحديث السنابشوت.
+      if (stored && newFileId) {
+        try {
+          const nowTs = Math.floor(Date.now() / 1000);
+          await recentAddPush(env, [
+            Number(newFileId), title, doc.file_name || title, extractAuthor(title, msg.caption) || '',
+            ext0, Number(doc.file_size) || 0, String(row.channel || ''), Number(row.message_id) || 0,
+            row.link || '', String(doc.file_id || ''), row.delivery || '', nowTs,
+          ]);
+        } catch (e) {}
+      }
       await tg(env, 'sendMessage', {
         chat_id: chatId,
         text: stored
-          ? `✅ تم إضافة كتاب «${bt}»\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\nيظهر في البحث بعد التحديث القادم (دقائق).` + await totalLine()
+          ? `✅ تمت إضافة «${bt}» وعرضها في المكتبة\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\n` +
+            (coverOk
+              ? '🖼 الغلاف اتاخد من أول صفحة الملف. لو عايز تغيّره ابعت صورة الغلاف دلوقتي.'
+              : '⚠️ الكتاب ظاهر بغلاف مؤقت. ابعت صورة الغلاف دلوقتي (كصورة، مش كملف) وأنا أحطها.')
           : (queued
             ? `⏳ استلمت «${bt}» — الداتابيز مشغولة دلوقتي. الملف محفوظ في قائمة الانتظار وهيتسجل تلقائيًا خلال دقايق. مش محتاج تبعته تاني.` + await totalLine()
             : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
-      // الغلاف الحقيقي ببلاش: تليجرام بيولّد صورة مصغّرة لأول صفحة من الملف،
-      // فنحفظ file_id بتاعها كغلاف من غير ما نخزن أي بايت عندنا.
-      if (stored && newFileId) {
-        try {
-          const th = doc.thumb || (Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
-          if (th && th.file_id) await coverTgPut(env, newFileId, th.file_id);
-        } catch (e) {}
+      // مفيش غلاف؟ البوت يستقبل الصورة الجاية كغلاف للكتاب على طول، من غير أي زرار.
+      if (stored && newFileId && !coverOk) {
+        try { await setSetting(env, 'cvp_' + from.id, JSON.stringify({ id: newFileId, at: Date.now() })); } catch (e) {}
       }
-      // كل إضافة من الأدمن: نسأله بغلاف ولا بدون (طلب المالك 28 ديسمبر)
-      if (stored && newFileId) {
+      // فيه غلاف بالفعل؟ نسيب له اختيار التغيير بزرار واحد.
+      if (stored && newFileId && coverOk) {
         try {
           await tg(env, 'sendMessage', {
             chat_id: chatId,
-            text: '🖼 تحب الكتاب ده يبقى له غلاف؟',
-            reply_markup: { inline_keyboard: [[
-              { text: '🖼 بغلاف', callback_data: 'cv_' + newFileId },
-              { text: 'بدون غلاف', callback_data: 'cvx_' + newFileId },
-            ]] },
+            text: '🖼 تحب تغيّر الغلاف؟',
+            reply_markup: { inline_keyboard: [[{ text: '🖼 غلاف تاني', callback_data: 'cv_' + newFileId }]] },
           });
         } catch (e) {}
       }
@@ -4008,6 +4036,16 @@ async function handleApi(env, request, path, ctx2) {
         rows = live.filter(x => !have.has(titleKey(x.file_name || x.title))).concat(rows);
       }
       rows = await hideCoverless(env, rows);
+      // إضافات اللحظة قبل السنابشوت، ومن غير قاعدة «مفيش كتاب بلا غلاف»: الكتاب
+      // اللي الأدمن لسه ضايفه يظهر بغلاف مؤقت لحد ما صورته توصل.
+      try {
+        const ov = (await recentAddGet(env)).map(snapRowFile).filter(f => !junkRow(f));
+        if (ov.length) {
+          const fr = recentAddFresh(ov, rows);
+          if (fr.drop.length) { try { await recentAddPurge(env, fr.drop); } catch (e) {} }
+          if (fr.keep.length) rows = fr.keep.concat(rows);
+        }
+      } catch (e) {}
       const page = rows.slice(off0, off0 + per0);
       return json({ items: page.map(publicFile), hasMore: off0 + per0 < rows.length, next: off0 + per0, counts: null });
     } catch (e) {}
@@ -4063,6 +4101,26 @@ async function handleApi(env, request, path, ctx2) {
     // "Latest additions" is a date list: never re-order it by channel, or a book
     // from any other source lands below the main channel's whole shelf.
     let local = (items || []).slice();
+    // إضافات اللحظة: الكتاب اللي لسه مضاف بيظهر في البحث قبل تحديث السنابشوت.
+    if (q && off === 0 && !after) {
+      try {
+        const ov = (await recentAddGet(env)).map(snapRowFile)
+          .filter(f => !junkRow(f) && extFilterOk(f.ext, ext, audioOnly));
+        if (ov.length) {
+          const nq2 = norm(q);
+          const ws = nq2.split(/\s+/).filter(Boolean);
+          const hit = ov.filter(f => {
+            const hay = norm(String(f.title || '') + ' ' + String(f.author || '') + ' ' + String(f.file_name || ''));
+            return hay.includes(nq2) || ws.every(w => hay.includes(w));
+          }).map(publicFile);
+          if (hit.length) {
+            const haveIds = new Set(local.map(x => Number(x && x.id)));
+            const add = hit.filter(x => !haveIds.has(Number(x.id)));
+            if (add.length) local = add.concat(local);
+          }
+        }
+      } catch (e) {}
+    }
     // Newest first from the bundle, so an addition from this morning is visible
     // even while the snapshot and D1 are both stale.
     if (q) {
@@ -5399,6 +5457,64 @@ async function kvPut(env, key, val, opts) {
     await env.AUDIO_KV.put(key, val, opts);
     return true;
   } catch (e) { return false; }
+}
+// ---------- إضافات اللحظة (overlay) ----------
+// «أحدث الإضافات» والبحث بيقروا سنابشوت ثابت على Pages بيتولد بديبلوي، فالكتاب
+// اللي الأدمن بيضيفه كان بيستنى تحديث. هنا بنكتب صف الكتاب في KV مرة واحدة وقت
+// الإضافة، والقراءة بتدمجه قبل السنابشوت، فلما السنابشوت يشيله بنمسح سطره.
+const RECENT_ADD_KEY = 'recent:add';
+const RECENT_ADD_MAX = 40;
+let recentAddMem = { at: 0, rows: null, pending: [] };
+async function recentAddGet(env) {
+  const now = Date.now();
+  if (recentAddMem.rows && now - recentAddMem.at < 60000) return recentAddMem.rows;
+  let rows = [];
+  try {
+    if (env.AUDIO_KV) {
+      const raw = await env.AUDIO_KV.get(RECENT_ADD_KEY);
+      if (raw) { const p = JSON.parse(raw); if (Array.isArray(p)) rows = p; }
+    }
+  } catch (e) { rows = recentAddMem.rows || []; }
+  if (Array.isArray(recentAddMem.pending) && recentAddMem.pending.length) {
+    const have = new Set(rows.map(r => Number(r && r[0])));
+    rows = recentAddMem.pending.filter(r => !have.has(Number(r && r[0]))).concat(rows);
+  }
+  recentAddMem = { at: now, rows, pending: recentAddMem.pending || [] };
+  return rows;
+}
+async function recentAddPush(env, row) {
+  try {
+    const rows = (await recentAddGet(env)) || [];
+    const id = Number(row[0]);
+    const next = [row].concat(rows.filter(r => Number(r && r[0]) !== id)).slice(0, RECENT_ADD_MAX);
+    recentAddMem = { at: Date.now(), rows: next, pending: recentAddMem.pending || [] };
+    let ok = false;
+    try { ok = await kvPut(env, RECENT_ADD_KEY, JSON.stringify(next)); } catch (e) { ok = false; }
+    // الكوتا خلصت: الصف بيفضل في ذاكرة الـisolate وبيرجع يتحاول مع أول كتابة
+    // ناجحة. الكتاب نفسه متسجل في D1 بالفعل، فمفيش حاجة بتضيع.
+    if (!ok) recentAddMem.pending = [row].concat(recentAddMem.pending || []).slice(0, RECENT_ADD_MAX);
+    return ok;
+  } catch (e) { return false; }
+}
+async function recentAddPurge(env, dropIds) {
+  try {
+    const drop = new Set((dropIds || []).map(Number));
+    if (!drop.size) return false;
+    const rows = ((recentAddMem.rows) || []).filter(r => !drop.has(Number(r && r[0])));
+    recentAddMem = { at: Date.now(), rows, pending: recentAddMem.pending || [] };
+    return await kvPut(env, RECENT_ADD_KEY, JSON.stringify(rows));
+  } catch (e) { return false; }
+}
+// الصفوف اللي لسه مش في القائمة المرجعية، جاهزة للعرض في المقدمة.
+function recentAddFresh(over, base) {
+  const have = new Set((base || []).map(x => titleKey(x.file_name || x.title)));
+  const keep = [];
+  const drop = [];
+  for (const r of over || []) {
+    if (have.has(titleKey(r.file_name || r.title))) drop.push(Number(r.id));
+    else keep.push(r);
+  }
+  return { keep, drop };
 }
 const coverShardCache = new Map();
 // قاعدة محمد: مفيش كتاب جديد يظهر من غير غلاف حقيقي. أي صف اتضاف بعد
