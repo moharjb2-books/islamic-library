@@ -5566,6 +5566,10 @@ async function coverTgGet(env, id) {
   // كتابة الشريحة مرة واحدة بتغطي ١٠ آلاف كتاب، فالحد اليومي مايتاكلش.
   try {
     if (env.AUDIO_KV) {
+      // غلاف اتضاف دلوقتي (من صورة الأدمن أو أول صفحة): مفتاح واحد للكتاب.
+      // من غير القراءة دي كان الغلاف بيتخزن ومحدش بيقراه — الشريحة بتتحدث بالدفعات.
+      const one = await env.AUDIO_KV.get('cover:' + Number(id));
+      if (one) { METRICS.covers++; return String(one); }
       // مفيش قراءة KV لكل طلب: خريطة الشريحة تتقرا مرة لكل isolate (١٠ دقايق)
       // وده اللي بيمنع نفاد حد قراءات KV اليومي.
       const sh = 'covers:shard:' + Math.floor(Number(id) / 10000);
