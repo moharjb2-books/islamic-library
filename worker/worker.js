@@ -1539,8 +1539,19 @@ async function isAdmin(env, settings, userId) {
     } catch (e) { snapNote(); }
   }
   const ids = (settings.admin_ids || '').split(',').map(x => x.trim()).filter(Boolean);
-  return ids.includes(String(userId));
+  if (ids.includes(String(userId))) return true;
+  // قائمة أدمن في KV: عشان أوامر الأدمن تشتغل حتى لو D1 مقفولة (settings في D1).
+  try {
+    let extra = adminKvCache.set;
+    if (!extra || Date.now() - adminKvCache.at > 60000) {
+      const raw = await env.AUDIO_KV.get('admin:extra');
+      extra = new Set(raw ? (JSON.parse(raw) || []).map(String) : []);
+      adminKvCache = { at: Date.now(), set: extra };
+    }
+    return extra.has(String(userId));
+  } catch (e) { return false; }
 }
+let adminKvCache = { at: 0, set: null };
 
 const userWriteAt = new Map();  // userId -> last users-table write
 async function trackUser(env, from) {
