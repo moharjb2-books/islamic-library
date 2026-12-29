@@ -2804,12 +2804,12 @@ async function handleUpdate(env, update, ctx2) {
       return;
     }
     if (text === '/channel' || text === '/قناة' || text.startsWith('/channel@')) {
-      const cu = String(env.CHANNEL_URL || '').trim();
+      // القناة الرسمية للكتب (أمر محمد): t.me/cr_wrr
+      const cu = 'https://t.me/cr_wrr';
       await tg(env, 'sendMessage', {
         chat_id: chatId,
-        text: cu
-          ? '📡 قناتنا: ' + cu
-          : '📚 المكتبة كلها جوه البوت: https://t.me/' + (env.BOT_USERNAME || 'ISLAMIC_BOOKS_LIBRbot') + '?startapp',
+        text: '📡 قناة الكتب الرسمية: ' + cu + '\n📚 والمكتبة كاملة جوه البوت.',
+        reply_markup: { inline_keyboard: [[{ text: '📡 افتح قناة الكتب', url: cu }]] },
       });
       return;
     }
