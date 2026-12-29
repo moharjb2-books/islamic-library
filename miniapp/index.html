@@ -4,14 +4,16 @@
 <meta charset="UTF-8">
 <meta name="theme-color" content="#AE1220">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<link rel="preconnect" href="https://islamic-library-bot-v2.moharjb2.workers.dev" crossorigin>
+<link rel="dns-prefetch" href="https://islamic-library-bot-v2.moharjb2.workers.dev">
 <title>المكتبة الإسلامية الشاملة</title>
 <script async src="https://telegram.org/js/telegram-web-app.js" onerror="(function(){var s=document.createElement('script');s.src='telegram-web-app.js';s.onerror=function(){};document.head.appendChild(s);})()"></script>
 <style>
-@font-face { font-family: 'Thmanyah Serif'; src: url('fonts/ThmanyahSerifDisplay-Bold.otf') format('opentype'); font-weight: 700; }
-@font-face { font-family: 'Thmanyah Serif'; src: url('fonts/ThmanyahSerifDisplay-Regular.otf') format('opentype'); font-weight: 400; }
-@font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Regular.otf') format('opentype'); font-weight: 400; }
-@font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Medium.otf') format('opentype'); font-weight: 500; }
-@font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Bold.otf') format('opentype'); font-weight: 700; }
+@font-face { font-family: 'Thmanyah Serif'; src: url('fonts/ThmanyahSerifDisplay-Bold.otf') format('opentype'); font-weight: 700; ; font-display: swap}
+@font-face { font-family: 'Thmanyah Serif'; src: url('fonts/ThmanyahSerifDisplay-Regular.otf') format('opentype'); font-weight: 400; ; font-display: swap}
+@font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Regular.otf') format('opentype'); font-weight: 400; ; font-display: swap}
+@font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Medium.otf') format('opentype'); font-weight: 500; ; font-display: swap}
+@font-face { font-family: 'Thmanyah Sans'; src: url('fonts/ThmanyahSans-Bold.otf') format('opentype'); font-weight: 700; ; font-display: swap}
 
 :root {
   /* ===== لوحة تبريز من النموذج: ورق عاجي + ترويسة قرمزية + زعفران ===== */
@@ -427,7 +429,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798566601';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798566754';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -1779,6 +1781,8 @@ function sdkSetup() {
     });
   } catch (e) {}
 }
+// أول رسم فورًا: الهيكل والعناوين والبحث يظهروا قبل أي طلب شبكة وقبل انتظار SDK.
+try { state.loading = true; render(); } catch (e) {}
 whenSdkReady(function () { sdkSetup(); (async function boot() {
   // رسم فوري من الكاش: مفيش شاشة فاضية ولا سبينر طويل، والتحديث يجي بعده.
   try {
