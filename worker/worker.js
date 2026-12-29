@@ -2797,7 +2797,12 @@ async function handleUpdate(env, update, ctx2) {
           const nt = prettyTitle(text);
           if (nt.length >= 2) {
             const idsW = Array.isArray(stW.ids) ? stW.ids : [];
-            for (const idW of idsW) { try { await renameBookTitle(env, Number(idW), nt); } catch (e) {} }
+            // العنوان الجديد بيتطبق على كل الأجزاء، وكل جزء بياخد رقمه في آخره.
+            const cntW = Math.max(1, Number(stW.count || idsW.length || 1));
+            for (let k = 0; k < idsW.length; k++) {
+              const ttl = cntW > 1 ? (nt + ' — الجزء ' + (k + 1)) : nt;
+              try { await renameBookTitle(env, Number(idsW[k]), ttl); } catch (e) {}
+            }
             await partsStateSet(env, from.id, Object.assign({}, stW, { base: nt, stage: 'title' }));
             await tg(env, 'sendMessage', { chat_id: chatId, text: '✅ العنوان بقى: «' + nt + '»' });
             await partsAfterTitle(env, chatId, from.id, Object.assign({}, stW, { base: nt }), idsW[0] || 0);
