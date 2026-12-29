@@ -5391,11 +5391,11 @@ async function coverTgGet(env, id) {
   // كتابة الشريحة مرة واحدة بتغطي ١٠ آلاف كتاب، فالحد اليومي مايتاكلش.
   try {
     if (env.AUDIO_KV) {
-      const kv = await env.AUDIO_KV.get('cover:' + Number(id));
-      if (kv) return String(kv);
+      // مفيش قراءة KV لكل طلب: خريطة الشريحة تتقرا مرة لكل isolate (١٠ دقايق)
+      // وده اللي بيمنع نفاد حد قراءات KV اليومي.
       const sh = 'covers:shard:' + Math.floor(Number(id) / 10000);
       let m = coverShardCache.get(sh);
-      if (!m || Date.now() - m.at > 60000) {
+      if (!m || Date.now() - m.at > 600000) {
         const raw = await env.AUDIO_KV.get(sh);
         m = { at: Date.now(), map: raw ? JSON.parse(raw) : null };
         coverShardCache.set(sh, m);
