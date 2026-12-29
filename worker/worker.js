@@ -4309,7 +4309,6 @@ async function handleApi(env, request, path, ctx2) {
         rows = live.filter(x => !have.has(titleKey(x.file_name || x.title))).concat(rows);
       }
       rows = await hideCoverless(env, rows);
-      rows = await filterDeleted(env, rows);
       // إضافات اللحظة قبل السنابشوت، ومن غير قاعدة «مفيش كتاب بلا غلاف»: الكتاب
       // اللي الأدمن لسه ضايفه يظهر بغلاف مؤقت لحد ما صورته توصل.
       try {
@@ -4320,6 +4319,8 @@ async function handleApi(env, request, path, ctx2) {
           if (fr.keep.length) rows = fr.keep.concat(rows);
         }
       } catch (e) {}
+      // قائمة المنع بعد دمج الـoverlay وقبل التقطيع: المحذوف مايظهرش ولا ياخد مكان حد.
+      rows = await filterDeleted(env, rows);
       const page = rows.slice(off0, off0 + per0);
       return json({ items: page.map(publicFile), hasMore: off0 + per0 < rows.length, next: off0 + per0, counts: null });
     } catch (e) {}
