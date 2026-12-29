@@ -2789,6 +2789,30 @@ async function handleUpdate(env, update, ctx2) {
     // بوابة الاشتراك الإجباري اتشالت (قرار المالك 28 ديسمبر): مفيش أي تحقق
     // من قنوات قبل الاستخدام أو قبل إرسال ملف، لا هنا ولا في الكولباكات.
 
+    // /help و /channel كانوا في منيو البوت من غير أي معالج — أي مستخدم يضغطهم
+    // مكانش بيوصله أي رد.
+    if (text === '/help' || text === '/مساعدة' || text.startsWith('/help@')) {
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '📚 المكتبة الإسلامية الشاملة\n\n'
+          + '• اكتب اسم الكتاب أو المؤلف في الشات وأنا أدور لك.\n'
+          + '• أو افتح التطبيق من الزرار تحت وشوف «أحدث الإضافات» والأقسام.\n'
+          + '• كل كتاب ليه صفحة فيها الغلاف والتفاصيل وزرار التحميل.\n'
+          + '• الكتب الصوتية ليها قسم لوحدها.\n\n'
+          + 'لو نتيجة مش لاقية حاجة، جرّب كلمتين من العنوان بس.',
+      });
+      return;
+    }
+    if (text === '/channel' || text === '/قناة' || text.startsWith('/channel@')) {
+      const cu = String(env.CHANNEL_URL || '').trim();
+      await tg(env, 'sendMessage', {
+        chat_id: chatId,
+        text: cu
+          ? '📡 قناتنا: ' + cu
+          : '📚 المكتبة كلها جوه البوت: https://t.me/' + (env.BOT_USERNAME || 'ISLAMIC_BOOKS_LIBRbot') + '?startapp',
+      });
+      return;
+    }
     if (text.startsWith('/start')) {
       const param = text.split(' ')[1] || '';
       // Admin claim: /start admin_<code>
