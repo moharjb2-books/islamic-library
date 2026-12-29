@@ -664,12 +664,10 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
     // بتاخد id أصغر من صفوف 9000018xx، فمقارنة الـid مكانت بتشوفها خالص.
     if (!scanFrom) {
       try {
-        const lr = await env.DB.prepare('SELECT id,title,file_name,author,ext,size_bytes,channel,message_id,link,file_id,delivery,created_at FROM files ORDER BY created_at DESC LIMIT 40').all();
-        const live = (lr.results || []).map(f => ({
-          id: f.id, title: f.title, file_name: f.file_name, author: f.author, ext: f.ext,
-          size_bytes: f.size_bytes, channel: f.channel, message_id: f.message_id, link: f.link,
-          file_id: f.file_id, delivery: f.delivery, created_at: f.created_at,
-        })).filter(f => !junkRow(f) && extFilterOk(f.ext, ext, includeAudio));
+        // مفيش D1 في أي قراءة: أحدث الكتب بتتكتب في ملف ثابت بعد كل مزامنة.
+        const ln = await snapGet('/latest_new.json').catch(() => null);
+        const live = (Array.isArray(ln) ? ln : []).map(snapRowFile)
+          .filter(f => !junkRow(f) && extFilterOk(f.ext, ext, includeAudio));
         const have = new Set(rows.map(x => titleKey(x.file_name || x.title)));
         const add = live.filter(x => !have.has(titleKey(x.file_name || x.title)));
         if (add.length) {
@@ -3983,7 +3981,10 @@ async function handleApi(env, request, path, ctx2) {
       let wg = { used: 0, limit: WRITE_LIMIT, tripped: false };
       try { wg = await writeGuard(env); } catch (e) {}
       if (files) return json({ files, channels, snapshot: true, deduped: false,
-                               write_used: wg.used, write_limit: wg.limit, guard_tripped: wg.tripped });
+                               write_used: wg.used, write_limit: wg.limit, guard_tripped: wg.tripped,
+                               kv_reads: METRICS.kv_reads, d1_reads: METRICS.d1_reads,
+                               d1_writes: METRICS.d1_writes, do_ops: METRICS.do_ops,
+                               covers_served: METRICS.covers, metrics_since: METRICS.since });
     } catch (e) {}
     try {
       const meta = await snapMeta();
@@ -5367,6 +5368,8 @@ async function coverJsonMap() {
   } catch (e) { coverJsonCache = { at: Date.now(), map: {} }; }
   return coverJsonCache.map;
 }
+// عدّادات داخلية على مستوى الـisolate: أدق من تحليلات Cloudflare ومش محتاجة صلاحيات.
+const METRICS = { kv_reads: 0, d1_reads: 0, d1_writes: 0, do_ops: 0, covers: 0, since: Date.now() };
 const coverShardCache = new Map();
 // قاعدة محمد: مفيش كتاب جديد يظهر من غير غلاف حقيقي. أي صف اتضاف بعد
 // GATE_TS ومفيش له غلاف بيتشال من العرض (مش من القاعدة) لحد ما غلافه يتعمل.
@@ -5400,7 +5403,7 @@ async function coverTgGet(env, id) {
         m = { at: Date.now(), map: raw ? JSON.parse(raw) : null };
         coverShardCache.set(sh, m);
       }
-      if (m.map && m.map[String(Number(id))]) return String(m.map[String(Number(id))]);
+      if (m.map && m.map[String(Number(id))]) { METRICS.covers++; return String(m.map[String(Number(id))]); }
     }
   } catch (e) {}
   // بعدها الملف الثابت، وبعده D1 (لو موجود).
