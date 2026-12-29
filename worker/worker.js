@@ -1483,6 +1483,21 @@ async function validateInitData(env, initData) {
   } catch (e) { return null; }
 }
 
+// allowlist ضيقة: معرّف واحد (نور) + لازم الملف يكون forwarded من قناة
+// من القنوات المعتمدة. غير كده يتعامل زي أي مستخدم عادي (مراجعة + إشعار).
+const TRUSTED_FORWARDER_ID = '8614798569';
+const TRUSTED_SRC_USERNAMES = ['bookpdf3','koutobi','khalaf_books','kutubunmufidatun','AkbarAllah1444','zad_islamic','almeshk​at_net'];
+function isTrustedForwarder(fromId, msg) {
+  try {
+    if (String(fromId) !== TRUSTED_FORWARDER_ID) return false;
+    const f = (msg && msg.forward_from_chat) || (msg && msg.forward_origin && msg.forward_origin.chat) || null;
+    if (!f) return false;
+    const un = String(f.username || '').toLowerCase().replace(/\u200b/g, '');
+    if (un && TRUSTED_SRC_USERNAMES.map(x => x.replace(/\u200b/g, '')).includes(un)) return true;
+    const cid = String(f.id || '').replace(/^-100/, '');
+    return cid === '1269314107';
+  } catch (e) { return false; }
+}
 function isOwner(env, userId) {
   return Boolean(env.OWNER_ID) && String(userId) === String(env.OWNER_ID);
 }
@@ -2475,7 +2490,7 @@ async function handleUpdate(env, update, ctx2) {
       // Owner and admins go straight into the catalog. Everyone else goes to a
       // review queue: an open path would let a stranger put a file (or malware)
       // in front of every user.
-      if (!isOwner(env, from.id) && !(await isAdmin(env, settings, from.id))) {
+      if (!isOwner(env, from.id) && !(await isAdmin(env, settings, from.id)) && !isTrustedForwarder(from.id, msg)) {
         const fwd0 = msg.forward_from_chat && msg.forward_from_chat.username
           ? msg.forward_from_chat.username.toLowerCase() : '';
         const title0 = doc.file_name || msg.caption || 'ملف';
