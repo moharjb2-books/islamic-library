@@ -2614,7 +2614,7 @@ async function handleUpdate(env, update, ctx2) {
       }
       // إضافة اللحظة: الصف بيتكتب في الـoverlay عشان يظهر في «أحدث الإضافات»
       // والبحث في نفس اللحظة، من غير ما يستنى تحديث السنابشوت.
-      if (newFileId || stored) {
+      {
         try {
           const nowTs = Math.floor(Date.now() / 1000);
           // الداتابيز مقفولة؟ الكتاب بياخد id مؤقت في نطاق منفصل، وبيظهر فورًا؛
