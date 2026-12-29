@@ -7385,6 +7385,20 @@ async function handleFetch(request, env, ctx) {
       if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
       const stub = await coverDo(env);
       if (!stub) return json({ ok: false }, 500);
+      // دفعة واحدة: ?ids=1,2,3 — أسرع بكتير من نداء لكل غلاف (تنضيف مساحة الـDO).
+      const many = String(url0.searchParams.get('ids') || '').trim();
+      if (many) {
+        const list = many.split(',').map(x => Number(x)).filter(x => x > 0).slice(0, 600);
+        let okN = 0;
+        for (const one of list) {
+          try {
+            const rr = await stub.fetch('https://fav/cover-del?id=' + one);
+            const jj = await rr.json().catch(() => null);
+            if (jj && jj.ok) okN++;
+          } catch (e) {}
+        }
+        return json({ ok: true, deleted: okN, asked: list.length });
+      }
       const r = await stub.fetch('https://fav/cover-del?id=' + (Number(url0.searchParams.get('id')) || 0));
       return new Response(r.body, { headers: { 'content-type': 'application/json' } });
     }
