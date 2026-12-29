@@ -2495,18 +2495,24 @@ async function handleUpdate(env, update, ctx2) {
         await tg(env, 'sendMessage', { chat_id: chatId, text: okA ? '✅ حطيت الصورة غلاف للكتاب الصوتي.' : '⚠️ مقدرتش أحفظ الصورة كغلاف دلوقتي.' });
         return;
       }
-      let pid = 0;
-      try {
-        const pend = JSON.parse(String(settings['cvp_' + from.id] || '') || '{}');
-        pid = Number(pend && pend.id) || 0;
-      } catch (e) { pid = 0; }
+      let pid = await coverPendingGet(env, from.id);
+      if (!pid) {
+        try {
+          const pend = JSON.parse(String(settings['cvp_' + from.id] || '') || '{}');
+          pid = Number(pend && pend.id) || 0;
+        } catch (e) { pid = 0; }
+      }
       if (pid) {
         const ph = msg.photo[msg.photo.length - 1];
         const ok = await coverStoreFromPhoto(env, ph && ph.file_id, pid);
         await setSetting(env, 'cvp_' + from.id, '');
+        await coverPendingSet(env, from.id, 0);
         await tg(env, 'sendMessage', { chat_id: chatId, text: ok ? '✅ حطيت الصورة غلاف للكتاب.' : '⚠️ مقدرتش أحفظ الصورة كغلاف دلوقتي.' });
         return;
       }
+      // مفيش كتاب مستني غلاف: نقولها بوضوح بدل السكوت.
+      await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب مستني غلاف دلوقتي. ابعت الملف الأول (أو /admin) وبعدها ابعت صورة الغلاف.' });
+      return;
     }
 
     // Document forwarded/sent to the bot in private: cache file_id
@@ -2642,6 +2648,7 @@ async function handleUpdate(env, update, ctx2) {
       // مفيش غلاف؟ البوت يستقبل الصورة الجاية كغلاف للكتاب على طول، من غير أي زرار.
       if (!coverOk && ovId) {
         try { await setSetting(env, 'cvp_' + from.id, JSON.stringify({ id: ovId, at: Date.now() })); } catch (e) {}
+        try { await coverPendingSet(env, from.id, ovId); } catch (e) {}
       }
       // فيه غلاف بالفعل؟ نسيب له اختيار التغيير بزرار واحد.
       if (stored && newFileId && coverOk) {
@@ -3091,6 +3098,7 @@ async function handleUpdate(env, update, ctx2) {
       }
       if (wantCover) {
         await setSetting(env, 'cvp_' + cb.from.id, JSON.stringify({ id: fid, at: Date.now() }));
+        try { await coverPendingSet(env, cb.from.id, fid); } catch (e) {}
         await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'ابعت صورة الغلاف' });
         await tg(env, 'sendMessage', { chat_id: chatId, text: '🖼 ابعت صورة الغلاف دلوقتي (كصورة، مش كملف) وأنا أحطها للكتاب.' });
       } else {
@@ -5583,12 +5591,24 @@ async function coverTgGet(env, id) {
   } catch (e) { return ''; }
 }
 async function coverTgPut(env, id, fileId) {
+  // KV الأول: الغلاف بيتخزن ويظهر فورًا حتى لو D1 مقفولة (حد القراءة/الكتابة).
+  let kvOk = false;
+  try { kvOk = await kvPut(env, 'cover:' + Number(id), String(fileId)); } catch (e) { kvOk = false; }
   try {
     await ensureCoverTg(env);
     await env.DB.prepare('INSERT INTO covers_tg(id, file_id, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET file_id = excluded.file_id, at = excluded.at')
       .bind(Number(id), String(fileId), Math.floor(Date.now() / 1000)).run();
     return true;
-  } catch (e) { coverTgErr = 'put:' + ((e && e.message) || e); return false; }
+  } catch (e) { coverTgErr = 'put:' + ((e && e.message) || e); return kvOk; }
+}
+// حالة «الكتاب اللي مستني غلاف» في KV: الـsettings في D1، ولو D1 مقفولة كان
+// الربط بين الصورة والكتاب بيضيع.
+async function coverPendingGet(env, uid) {
+  try { const k = await kvGet(env, 'cvp:' + uid); if (k && Number(k.id)) return Number(k.id); } catch (e) {}
+  return 0;
+}
+async function coverPendingSet(env, uid, id) {
+  try { await kvPut(env, 'cvp:' + uid, JSON.stringify({ id: Number(id) || 0, at: Date.now() }), { expirationTtl: 1800 }); } catch (e) {}
 }
 
 // ---------- admin: delete a book from the catalog ----------
