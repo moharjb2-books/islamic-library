@@ -4297,7 +4297,8 @@ async function handleApi(env, request, path, ctx2) {
                                kv_reads: METRICS.kv_reads, kv_writes: METRICS.kv_writes, kv_write_cap: KV_WRITE_CAP, d1_reads: METRICS.d1_reads,
                                d1_writes: METRICS.d1_writes, do_ops: METRICS.do_ops,
                                covers_served: METRICS.covers, metrics_since: METRICS.since,
-                               cover_sessions: await kvGet(env, 'cover:sessions').catch(() => null) });
+                               cover_sessions: await kvGet(env, 'cover:sessions').catch(() => null),
+                               del_version: Number((await env.AUDIO_KV.get('del:ver')) || 0) || 0 });
     } catch (e) {}
     try {
       const meta = await snapMeta();
@@ -5956,6 +5957,14 @@ async function delKvSet(env) {
   delKvCache = { at: Date.now(), set };
   return set;
 }
+async function delVersionBump(env) {
+  try {
+    const cur = Number((await env.AUDIO_KV.get('del:ver')) || 0) || 0;
+    const nv = cur + 1;
+    await kvPut(env, 'del:ver', String(nv));
+    return nv;
+  } catch (e) { return 0; }
+}
 async function delKvAdd(env, id) {
   try {
     const set = await delKvSet(env);
@@ -6015,6 +6024,7 @@ async function snapFileById(env, id) {
 }
 async function deleteBookById(env, id, row, from, link) {
   const soft = await delKvAdd(env, id);
+  try { await delVersionBump(env); } catch (e) {}
   await delLogAdd(env, { id: Number(id), title: String((row && row.title) || '').slice(0, 200), channel: String((row && row.channel) || ''), link: String(link || '').slice(0, 300), by: from.id, at: Math.floor(Date.now() / 1000) });
   let dbOk = false;
   try {

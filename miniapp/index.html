@@ -376,7 +376,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798532501';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798532598';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -851,7 +851,7 @@ async function loadLatest(tryN) {
   state.latestFailed = !(state.items.length);
   // كاش محلي: الرئيسية ترسم فورًا في الفتح الجاي قبل أي شبكة.
   try {
-    if (state.items.length) localStorage.setItem('home_cache', JSON.stringify({ at: Date.now(), items: state.items.slice(0, 60) }));
+    if (state.items.length) localStorage.setItem('home_cache', JSON.stringify({ at: Date.now(), cv: String(localStorage.getItem('home_cv') || ''), items: state.items.slice(0, 60) }));
   } catch (e) {}
   render();
 }
@@ -1713,9 +1713,23 @@ whenSdkReady(function () { sdkSetup(); (async function boot() {
   // رسم فوري من الكاش: مفيش شاشة فاضية ولا سبينر طويل، والتحديث يجي بعده.
   try {
     const c = JSON.parse(localStorage.getItem('home_cache') || 'null');
-    if (c && Array.isArray(c.items) && c.items.length) {
+    // الحذف أهم من سرعة الفتح: الكاش ٣٠ ثانية بس، وأي تغيير في رقم نسخة
+    // الحذف (cacheVersion) بيمسحه فورًا عشان الكتاب المحذوف مايفضلش ظاهر.
+    const fresh = c && (Date.now() - Number(c.at || 0) < 30000);
+    const cvNow = String(localStorage.getItem('home_cv') || '');
+    if (fresh && (!c.cv || c.cv === cvNow) && Array.isArray(c.items) && c.items.length) {
       state.items = c.items; state.loading = false; state.counts = null;
       render();
+    }
+  } catch (e) {}
+  // رقم نسخة الحذف: لو اتغير، ارمي الكاش المحلي كله.
+  try {
+    const st = await (await fetch(API + '/api/stats', { cache: 'no-store' })).json();
+    const cv = String((st && (st.del_version || st.cv)) || '');
+    if (cv) {
+      const prev = String(localStorage.getItem('home_cv') || '');
+      if (prev && prev !== cv) { try { localStorage.removeItem('home_cache'); } catch (e) {} }
+      localStorage.setItem('home_cv', cv);
     }
   } catch (e) {}
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
