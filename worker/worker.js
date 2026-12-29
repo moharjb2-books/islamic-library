@@ -236,7 +236,18 @@ async function backfillFts(env) {
 function ftsQuery(words) { return words.map(w => '"' + w.replace(/"/g, '') + '"').join(' AND '); }
 
 // ---------- Arabic normalization ----------
+const _normCache = new Map();
+const _NORM_MAX = 4000;
 function norm(s) {
+  const _k = s == null ? '' : String(s);
+  const _hit = _normCache.get(_k);
+  if (_hit !== undefined) return _hit;
+  const _v = _normUncached(_k);
+  if (_normCache.size >= _NORM_MAX) _normCache.clear();
+  _normCache.set(_k, _v);
+  return _v;
+}
+function _normUncached(s) {
   return (s || '').toString()
     .replace(/[ً-ْٰـ]/g, '')
     .replace(/[أإآٱ]/g, 'ا')
@@ -1956,9 +1967,11 @@ async function searchFiles(env, q, ext, offset, limit, includeAudio, afterId) {
   // اتصلح بعد بناء السنابشوت مكانش بيظهر خالص في البحث.
   // دمج D1 الحيّ بيحصل على الصفحة الأولى بس. لو معانا cursor، الصفحة دي مش
   // الأولى: الدمج كان بيرجّع نفس الصفوف الحيّة فوق كل صفحة فالصفحات بتتكرر.
-  if (q && offset === 0 && !afterId) {
+  // صفحة كاملة من السنابشوت = مش محتاجين D1. بنضرب D1 بس لو الصفحة ناقصة
+  // (يعني ممكن يكون فيه كتاب جديد لسه مش في السنابشوت).
+  if (q && offset === 0 && !afterId && (base.items || []).length < limit) {
     try {
-      const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 2500);
+      const live = await withTimeout(searchFilesDB(env, q, ext, offset, limit, includeAudio), 800);
       const liveItems = live.items || [];
       if (!base.items.length) {
         if (liveItems.length) return { items: liveItems, hasMore: live.hasMore, counts: await countExt(env, q).catch(() => null) };
@@ -2424,6 +2437,23 @@ const memberCache = new Map();  // userId -> {at, missing}; Telegram calls are t
 
 // ---------- webhook ----------
 async function handleUpdate(env, update, ctx2) {
+  // أغلفة مرفوعة من حسابات المستخدمين: لازم تتعالج قبل أي قراءة إعدادات،
+  // لأن getSettings بيروح D1 ولو وقع التحديث بيضيع قبل ما نوصل.
+  if (update.channel_post) {
+    try {
+      const m0 = update.channel_post;
+      const capM0 = String(m0.caption || '').trim().match(/^[cs](\d+)\.jpg$/i);
+      if (capM0) {
+        const cid0 = Number(capM0[1]);
+        const doc0 = m0.document || null;
+        const ph0 = Array.isArray(m0.photo) && m0.photo.length ? m0.photo[m0.photo.length - 1] : null;
+        const fid0 = doc0 ? String(doc0.file_id || '') : (ph0 ? String(ph0.file_id || '') : '');
+        try { if (env.AUDIO_KV) await env.AUDIO_KV.put('dbg:cap2', JSON.stringify({ id: cid0, fid: String(fid0).slice(0, 10), at: Date.now() })); } catch (e) {}
+        if (cid0 && fid0) { try { await coverTgPut(env, cid0, fid0); } catch (e) {} }
+        return json({ ok: true });
+      }
+    } catch (e) {}
+  }
   const settings = await getSettings(env);
 
   if (update.message || update.channel_post) {
@@ -2432,6 +2462,21 @@ async function handleUpdate(env, update, ctx2) {
 
     // Channel post in a channel where the bot is admin: index with file_id
     if (update.channel_post) {
+      // غلاف مرفوع من حساب مستخدم (MTProto) في قناة البوت أدمن فيها:
+      // الكابشن c<id>.jpg أو s<id>.jpg بيعرّف الكتاب. البوت بياخد الـfile_id
+      // من التحديث نفسه ويخزنه غلاف، والرسالة دي مش كتاب فمش بتتفهرس.
+      try {
+        const capM = String(msg.caption || '').trim().match(/^[cs](\d+)\.jpg$/i);
+        if (capM) {
+          const cidC = Number(capM[1]);
+          const docC = msg.document || null;
+          const photoC = Array.isArray(msg.photo) && msg.photo.length ? msg.photo[msg.photo.length - 1] : null;
+          const fidC = docC ? String(docC.file_id || '') : (photoC ? String(photoC.file_id || '') : '');
+          try { await kvPut(env, 'dbg:cap', JSON.stringify({ id: cidC, fid: fidC.slice(0, 12), chat: msg.chat.id, at: Date.now() })); } catch (e) {}
+          if (cidC && fidC) { try { await coverTgPut(env, cidC, fidC); } catch (e) {} }
+          return json({ ok: true });
+        }
+      } catch (e) {}
       // قناة تخزين الكتب: البوت أدمن فيها، فأي نسخة بتوصلها بتيجي معاها
       // channel_post فيه file_id البوت نفسه. بنسجّله بمفتاح خاص بالرسالة
       // عشان التنزيل المباشر جوه الميني آب يلاقيه.
@@ -5825,7 +5870,10 @@ async function mirroredFileId(id) {
 async function coverJsonMap() {
   if (coverJsonCache.map && Date.now() - coverJsonCache.at < 60000) return coverJsonCache.map;
   try {
-    const j = await snapGet('/covers.json');
+    // الفهرس الثابت بيتغير كل جولة رفع، فمش بناخده بنسخة السنابشوت (كان بيتجمّد يوم كامل
+    // عند الـedge). تيلي ٥ دقايق على الـedge و٦٠ ثانية في الـisolate.
+    const _r = await fetch(SNAP_BASE + '/covers.json', { cf: { cacheEverything: true, cacheTtl: 300 }, signal: AbortSignal.timeout(8000) });
+    const j = _r.ok ? await _r.json() : null;
     coverJsonCache = { at: Date.now(), map: (j && typeof j === 'object') ? j : {} };
   } catch (e) { coverJsonCache = { at: Date.now(), map: {} }; }
   return coverJsonCache.map;
@@ -6012,7 +6060,8 @@ async function coverTgPut(env, id, fileId) {
   // الفحص قبل الحفظ: أي غلاف تحت الحد ميترفضش وبنسيب الكتاب بلا غلاف بدل ما نخزّن رديء.
   try { if (await coverTooSmall(env, fileId)) { coverTgErr = 'too_small'; return false; } } catch (e) {}
   let kvOk = false;
-  try { kvOk = await kvPut(env, 'cover:' + Number(id), String(fileId)); } catch (e) { kvOk = false; }
+  // الغلاف أولوية على سقف كتابات KV: من غيره الكتاب بيظهر بلا صورة.
+  try { if (env.AUDIO_KV) { await env.AUDIO_KV.put('cover:' + Number(id), String(fileId)); kvOk = true; } } catch (e) { kvOk = false; }
   try {
     await ensureCoverTg(env);
     await env.DB.prepare('INSERT INTO covers_tg(id, file_id, at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET file_id = excluded.file_id, at = excluded.at')
@@ -7478,6 +7527,7 @@ async function handleFetch(request, env, ctx) {
       const hdr = request.headers.get('x-telegram-bot-api-secret-token') || '';
       if (!(isNewHook && secretEq(hdr, wa.token)) && !isLegacyHook) return json({ ok: false }, 401, false);
       const update = await request.json().catch(() => null);
+      try { if (env.AUDIO_KV) await env.AUDIO_KV.put('dbg:wh', JSON.stringify({ at: Date.now(), keys: update ? Object.keys(update) : null, cap: update && update.channel_post ? String(update.channel_post.caption || '').slice(0, 20) : '' })); } catch (e) {}
       if (update) ctx.waitUntil(handleUpdate(env, update, ctx).catch(async e => {
         console.error('handleUpdate failed:', (e && e.stack) || e);
         // never stay silent: a user text message that crashed gets a plain retry notice
