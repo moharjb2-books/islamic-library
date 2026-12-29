@@ -3071,7 +3071,19 @@ async function handleUpdate(env, update, ctx2) {
 
     // لينك كتاب (من زرار المشاركة أو من أي حد): نعرض الكتاب وزرار التحميل بدل
     // ما نقول «مش عارف أقرا اللينك ده».
-    if (msg.chat.type === 'private' && text && /t\.me\/|start=(?:book_|dl_)/i.test(text) && !/^\/del\b/.test(text)) {
+    if (msg.chat.type === 'private' && text && /t\.me\/|start=(?:book_|dl_|adl_|a_)/i.test(text) && !/^\/del\b/.test(text)) {
+      // لينك صوتي: adl_<book>_<file> أو a_<book>
+      const adlM = /start=adl_(\d+)[_:](\d+)/.exec(text);
+      if (adlM) {
+        const bId = Number(adlM[1]) || 0, fId = Number(adlM[2]) || 0;
+        const rowP = await audioFileInBook(env, bId, fId).catch(() => null);
+        if (rowP) {
+          await tg(env, 'sendMessage', { chat_id: chatId, text: '🎧 جاري إرسال الملف الصوتي:' });
+          return deliverAudio(env, settings, chatId, rowP);
+        }
+        await tg(env, 'sendMessage', { chat_id: chatId, text: '⚠️ الجزء مش موجود في الكتاب ده. افتح الكتاب من التطبيق واختار الجزء تاني.' });
+        return;
+      }
       const ref = parseBookRef(text);
       if (ref && ref.id) {
         try { if (await delKvHas(env, ref.id)) { await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب باللينك ده.' }); return; } } catch (e) {}
@@ -6997,10 +7009,40 @@ async function d1Counts(env) {
   return v;
 }
 
-async function coverServe(env, ctx, bid) {
+async function coverServe(env, ctx, bid, kind) {
       if (!Number.isFinite(bid) || bid <= 0) return new Response('', { status: 404 });
       // كتاب محذوف: غلافه مايتعرضش.
-      try { if (await delKvHas(env, bid)) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } }); } catch (e) {}
+      if (kind !== 'audio') { try { if (await delKvHas(env, bid)) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } }); } catch (e) {} }
+      // الصوتيات مساحة أغلفة منفصلة: أرقام الكتب الصوتية بتتصادم مع أرقام كتب
+      // PDF، فكان الكتاب الصوتي بياخد غلاف كتاب ورقي.
+      if (kind === 'audio') {
+        try {
+          const akey = 'cover:a:' + bid;
+          const ckA = new Request('https://tgcover.internal/a/' + bid);
+          try { const hitA = await caches.default.match(ckA); if (hitA) return hitA; } catch (e) {}
+          let afid = '';
+          try { afid = (await env.AUDIO_KV.get(akey)) || ''; } catch (e) { afid = ''; }
+          if (!afid) {
+            try {
+              const ab = await env.DB.prepare('SELECT cover_file_id FROM audio_books WHERE id = ?').bind(bid).first();
+              afid = (ab && ab.cover_file_id) || '';
+            } catch (e) { afid = ''; }
+          }
+          if (afid) {
+            const gfA = await tg(env, 'getFile', { file_id: afid });
+            const fpA = gfA && gfA.result && gfA.result.file_path;
+            if (fpA) {
+              const upA = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + fpA);
+              if (upA.ok) {
+                const resA = new Response(upA.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=60, s-maxage=86400', 'x-robots-tag': 'noindex' } });
+                try { ctx.waitUntil(caches.default.put(ckA, resA.clone())); } catch (e) {}
+                return resA;
+              }
+            }
+          }
+        } catch (e) {}
+        return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
+      }
       // A real cover collected from the book itself (first page) or from the
       // source post's photo wins over anything generated.
       // Telegram-stored cover first: free, unlimited, and independent of the
@@ -7158,13 +7200,13 @@ async function handleFetch(request, env, ctx) {
         }
       } catch (e) { isAudio = false; }
       if (wantAudio !== isAudio) return new Response('', { status: 404, headers: { 'cache-control': 'no-store' } });
-      return coverServe(env, ctx, sid);
+      return coverServe(env, ctx, sid, wantAudio ? 'audio' : 'book');
     }
 
     if (path.startsWith('/cover/')) {
       const bid0 = parseInt(path.slice(7), 10);
       if (!Number.isFinite(bid0) || bid0 <= 0) return new Response('', { status: 404 });
-      return coverServe(env, ctx, bid0);
+      return coverServe(env, ctx, bid0, 'book');
     }
 
     if (path.startsWith('/d/')) {
