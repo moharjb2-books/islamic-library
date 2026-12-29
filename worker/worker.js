@@ -637,6 +637,25 @@ async function hiddenTable() {
   } catch (e) { hiddenIds = new Int32Array(0); }
   return hiddenIds;
 }
+let deadIds = null;
+async function deadTable() {
+  if (deadIds) return deadIds;
+  try {
+    const url = SNAP_BASE + '/dead.bin' + (snapVer ? '?v=' + snapVer : '');
+    const r = await fetch(url, { cf: { cacheEverything: true, cacheTtl: 86400 }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('dead ' + r.status);
+    deadIds = new Int32Array(await r.arrayBuffer());
+  } catch (e) { deadIds = new Int32Array(0); }
+  return deadIds;
+}
+// كتاب رسالته الأصلية مش موجودة: ميتعرضش للتحميل عشان مايوهّمش المستخدم.
+async function filterDead(env, rows) {
+  try {
+    const arr = await deadTable();
+    if (!arr.length) return rows;
+    return rows.filter(r => !idHidden(arr, Number(r && r.id)));
+  } catch (e) { return rows; }
+}
 function idHidden(arr, id) {
   let lo = 0, hi = arr.length - 1;
   while (lo <= hi) {
@@ -687,6 +706,7 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
       } catch (e) { snapNote(); }
     }
     rows = await filterDeleted(env, rows);
+    rows = await filterDead(env, rows);
     return { items: rows.slice(scanFrom, scanFrom + limit), hasMore: scanFrom + limit < rows.length, counts: null };
   }
   if (!words.length) return { items: [], hasMore: false };
@@ -4298,7 +4318,8 @@ async function handleApi(env, request, path, ctx2) {
                                d1_writes: METRICS.d1_writes, do_ops: METRICS.do_ops,
                                covers_served: METRICS.covers, metrics_since: METRICS.since,
                                cover_sessions: await kvGet(env, 'cover:sessions').catch(() => null),
-                               del_version: Number((await env.AUDIO_KV.get('del:ver')) || 0) || 0 });
+                               del_version: Number((await env.AUDIO_KV.get('del:ver')) || 0) || 0,
+                               dead_rows: (await deadTable()).length });
     } catch (e) {}
     try {
       const meta = await snapMeta();
@@ -4335,6 +4356,7 @@ async function handleApi(env, request, path, ctx2) {
       } catch (e) {}
       // قائمة المنع بعد دمج الـoverlay وقبل التقطيع: المحذوف مايظهرش ولا ياخد مكان حد.
       rows = await filterDeleted(env, rows);
+      rows = await filterDead(env, rows);
       const page = rows.slice(off0, off0 + per0);
       return json({ items: page.map(publicFile), hasMore: off0 + per0 < rows.length, next: off0 + per0, counts: null });
     } catch (e) {}
@@ -4448,6 +4470,7 @@ async function handleApi(env, request, path, ctx2) {
     // الأولى بس — لو شيلنا عناصر من صفحة داخلية بيبقى فيه فراغ بين الصفحات
     // والـnext بيقول رقم أكبر من اللي ظهر.
     try { local = await filterDeleted(env, local); } catch (e) {}
+    try { local = await filterDead(env, local); } catch (e) {}
     const byId = new Map();
     for (const it of local) if (it && !byId.has(Number(it.id))) byId.set(Number(it.id), it);
     local = [...byId.values()];
