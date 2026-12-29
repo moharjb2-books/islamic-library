@@ -457,7 +457,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798567753';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798568135';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -682,7 +682,7 @@ function cardHtml(f) {
     ? `<button class="dl" onclick="download(${f.id}, true)">تحميل</button>`
     : `<button class="dl link" onclick="openExtLib('https://t.me/ISLAMIC_BOOKS_LIBRbot?start=dl_${f.id}')">فتح في البوت</button>`;
   const kind = String(f.ext || 'ملف').toUpperCase();
-  return `<div class="card">
+  return `<div class="card" data-id="${f.id}">
     <div class="info">
       <h3 style="cursor:pointer" onclick="openBookDetail(${f.id})">${esc(displayTitle(f))}</h3>
       <div class="tags">
@@ -928,6 +928,24 @@ async function doSearch() {
 }
 // latest-lite: أول ٦ عناصر في طلب واحد صغير (~١ كيلو) — الكروت ترسم فورًا
 // وبعدها /api/latest الكامل يحدّث نفس القائمة.
+// دمج نتايج /api/latest في الليست الموجودة بدل ما نستبدل الـDOM:
+// الكروت الستة اللي ظاهرة بتفضل بنفس عناصرها وصورها، والباقي بيتضاف بعدهم.
+function mergeIntoList(items) {
+  const list = document.querySelector('#results .list');
+  if (!list) return false;
+  const have = new Set(Array.from(list.querySelectorAll('.card[data-id]')).map(e => String(e.dataset.id)));
+  let added = 0;
+  const holder = document.createElement('div');
+  items.forEach(f => {
+    if (have.has(String(f.id))) return;
+    have.add(String(f.id));
+    holder.innerHTML = cardHtml(f);
+    const el = holder.firstElementChild;
+    if (el) { list.appendChild(el); added++; }
+  });
+  try { enqueueImgs(list); } catch (e) {}
+  return added > 0;
+}
 async function loadLite() {
   try {
     const r = await api('/api/latest-lite', { cache: 'default' }).catch(() => null);
@@ -940,7 +958,10 @@ async function loadLite() {
         .replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim() }));
     state.loading = false; state.counts = null;
     render();
-  } catch (e) {}
+    state.liteDone = true;
+    // الكاملة تبدأ بعد ما الستة يرتسموا، عشان ماتزاحمش تحميل أغلفتهم.
+    loadLatest();
+  } catch (e) { loadLatest(); }
 }
 async function loadLatest(tryN) {
   const attempt = Number(tryN) || 0;
@@ -952,7 +973,14 @@ async function loadLatest(tryN) {
     return loadLatest(attempt + 1);
   }
   state.loading = false;
+  const _prev = state.items || [];
   state.items = (r && r.items) || []; state.hasMore = r && r.hasMore; state.counts = null; state.suggestions = null; state.external = null; state.blocked = false;
+  // لو الستة بتوع ليت مرسومين بالفعل: نكمّل عليهم بدل ما نمسح الشاشة.
+  if (state.liteDone && _prev.length && state.items.length) {
+    let merged = false;
+    try { merged = mergeIntoList(state.items); } catch (e) { merged = false; }
+    if (merged) { try { localStorage.setItem('home_cache', JSON.stringify({ at: Date.now(), cv: String(localStorage.getItem('home_cv') || ''), items: state.items.slice(0, 60) })); } catch (e) {} return; }
+  }
   state.latestFailed = !(state.items.length);
   // كاش محلي: الرئيسية ترسم فورًا في الفتح الجاي قبل أي شبكة.
   try {
@@ -1834,7 +1862,7 @@ function sdkSetup() {
 // أول رسم فورًا: الهيكل والعناوين والبحث يظهروا قبل أي طلب شبكة وقبل انتظار SDK.
 try { state.loading = true; render(); } catch (e) {}
 // البيانات تبدأ فورًا: مفيش انتظار لسكربت تليجرام ولا لأي حاجة تانية.
-try { loadLite(); loadLatest(); } catch (e) {}
+try { loadLite(); } catch (e) {}
 whenSdkReady(function () { sdkSetup(); (async function boot() {
   // رسم فوري من الكاش: مفيش شاشة فاضية ولا سبينر طويل، والتحديث يجي بعده.
   try {
