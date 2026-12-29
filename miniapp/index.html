@@ -375,7 +375,7 @@ const API = 'https://islamic-library-bot-v2.moharjb2.workers.dev';
 // ---------- تحميل الأغلفة بطابور (أقصى ٤ صور متوازية) ----------
 // الصفحة كانت بتفتح ٢٠ صورة مرة واحدة (بعضها ١.٥ ميجا) فتفضل «جارٍ البحث…»
 // ثواني. الطابور بيرسم الكروت فورًا والمكان المؤقت بيفضل لحد ما الصورة تجهز.
-const MAX_IMG = 10;  // أول شاشة كاملة تبدأ مع بعض (كان ٦ فكانت الأغلفة تتأخر)
+const MAX_IMG = 16;  // أول شاشة كاملة تبدأ مع بعض (كان ٦ فكانت الأغلفة تتأخر)
 let imgActive = 0;
 const imgQueue = [];
 let imgPumpTimer = null;
@@ -401,7 +401,7 @@ function pumpImgs() {
       delete el.dataset.src;
       break;   // واحدة كل دورة
     }
-    if (imgQueue.length) imgPumpTimer = setTimeout(step, 120);
+    if (imgQueue.length) imgPumpTimer = setTimeout(step, 90);
   };
   imgPumpTimer = setTimeout(step, 0);
 }
@@ -414,7 +414,7 @@ const imgIO = ('IntersectionObserver' in window) ? new IntersectionObserver((ent
     if (!el.__q && el.dataset.src && el.isConnected) { el.__q = 1; imgQueue.push(el); }
   }
   pumpImgs();
-}, { rootMargin: '600px 0px', threshold: 0.01 }) : null;
+}, { rootMargin: '1200px 0px', threshold: 0.01 }) : null;
 // أول ٣ أغلفة فوق الشاشة: تبدأ فورًا وبأولوية عالية، من غير انتظار IntersectionObserver.
 function boostFirstCovers() {
   try {
@@ -457,7 +457,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798569939';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798570017';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
