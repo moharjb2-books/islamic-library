@@ -6445,6 +6445,7 @@ async function handleIngest(env, request) {
   }
 
   if (url.pathname === '/ingest/setcommands') {
+    try {
     if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
     const def = [
       { command: 'start', description: 'ابدأ من هنا' },
@@ -6459,9 +6460,6 @@ async function handleIngest(env, request) {
     try { out.default = (await tg(env, 'setMyCommands', { commands: def })).ok; } catch (e) { out.default = false; }
     const owners = [];
     if (env.OWNER_ID) owners.push(String(env.OWNER_ID));
-    for (const k of Object.keys(settings || {})) {
-      if (/^admin_\d+$/.test(k) && String(settings[k]) === '1') owners.push(k.slice(6));
-    }
     for (const uid of [...new Set(owners)]) {
       try {
         const r = await tg(env, 'setMyCommands', { commands: adm, scope: { type: 'chat', chat_id: Number(uid) } });
@@ -6469,6 +6467,7 @@ async function handleIngest(env, request) {
       } catch (e) { out.admins.push({ uid, ok: false }); }
     }
     return json(out);
+    } catch (e) { return json({ error: String((e && e.message) || e).slice(0, 120) }, 500); }
   }
 
   if (request.method === 'GET' && url.pathname === '/ingest/dl-stats') {
