@@ -3074,6 +3074,7 @@ async function handleUpdate(env, update, ctx2) {
     if (msg.chat.type === 'private' && text && /t\.me\/|start=(?:book_|dl_)/i.test(text) && !/^\/del\b/.test(text)) {
       const ref = parseBookRef(text);
       if (ref && ref.id) {
+        try { if (await delKvHas(env, ref.id)) { await tg(env, 'sendMessage', { chat_id: chatId, text: 'مفيش كتاب باللينك ده.' }); return; } } catch (e) {}
         let row = null;
         try { row = await getFileById(env, ref.id); } catch (e) { row = null; }
         if (!row) row = await snapFileById(env, ref.id);
