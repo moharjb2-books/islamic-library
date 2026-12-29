@@ -2679,11 +2679,8 @@ async function handleUpdate(env, update, ctx2) {
           });
         } catch (e) {}
       }
-      // مفيش غلاف؟ البوت يستقبل الصورة الجاية كغلاف للكتاب على طول، من غير أي زرار.
-      if (!coverOk && ovId) {
-        try { await setSetting(env, 'cvp_' + from.id, JSON.stringify({ id: ovId, at: Date.now() })); } catch (e) {}
-        try { await coverPendingSet(env, from.id, ovId); } catch (e) {}
-      }
+      // الغلاف بيتطلب بعد جواب سؤال الأجزاء (جزء واحد → غلاف، أكتر → الأجزاء ثم
+      // غلاف واحد للكل)، فمفيش طلب غلاف هنا عشان الأدمن مايتلخبطش برسالتين.
       // فيه غلاف بالفعل؟ نسيب له اختيار التغيير بزرار واحد.
       if (stored && newFileId && coverOk) {
         try {
