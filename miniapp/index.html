@@ -375,19 +375,35 @@ const API = 'https://islamic-library-bot-v2.moharjb2.workers.dev';
 // ---------- تحميل الأغلفة بطابور (أقصى ٤ صور متوازية) ----------
 // الصفحة كانت بتفتح ٢٠ صورة مرة واحدة (بعضها ١.٥ ميجا) فتفضل «جارٍ البحث…»
 // ثواني. الطابور بيرسم الكروت فورًا والمكان المؤقت بيفضل لحد ما الصورة تجهز.
-const MAX_IMG = 3;   // أول ٣ كروت بيبدأوا فورًا (ترتيب الـDOM) والباقي كسول
+const MAX_IMG = 6;   // أول ٦ كروت (أول شاشة) تبدأ مع بعض
 let imgActive = 0;
 const imgQueue = [];
+let imgPumpTimer = null;
 function pumpImgs() {
-  while (imgActive < MAX_IMG && imgQueue.length) {
-    const el = imgQueue.shift();
-    if (!el || !el.isConnected || !el.dataset.src) continue;
-    imgActive++;
-    el.addEventListener('load', () => { imgActive--; el.classList.add('loaded'); pumpImgs(); }, { once: true });
-    el.addEventListener('error', () => { imgActive--; pumpImgs(); }, { once: true });
-    el.src = el.dataset.src;
-    delete el.dataset.src;
-  }
+  // الطابور زمني: كل ١٨٠ مللي يبدأ اللي بعده، ومش بيستنى حدث load —
+  // غلاف بطيء واحد كان بيقفل الطابور كله.
+  if (imgPumpTimer) return;
+  const step = function () {
+    imgPumpTimer = null;
+    while (imgActive < MAX_IMG && imgQueue.length) {
+      const el = imgQueue.shift();
+      if (!el || !el.isConnected || !el.dataset.src) continue;
+      imgActive++;
+      const rel = function (ok) {
+        if (!el.__done) { el.__done = 1; imgActive--; if (ok) el.classList.add('loaded'); }
+        pumpImgs();
+      };
+      el.addEventListener('load', () => rel(true), { once: true });
+      el.addEventListener('error', () => rel(false), { once: true });
+      // مهلة أمان: لو الحدث ماوصلش، المكان بيتفك بعد ٦ ثواني.
+      setTimeout(() => rel(false), 6000);
+      el.src = el.dataset.src;
+      delete el.dataset.src;
+      break;   // واحدة كل دورة
+    }
+    if (imgQueue.length) imgPumpTimer = setTimeout(step, 180);
+  };
+  imgPumpTimer = setTimeout(step, 0);
 }
 // اللي داخل الشاشة بس يتحمّل أول، والباقي مع النزول (IntersectionObserver).
 const imgIO = ('IntersectionObserver' in window) ? new IntersectionObserver((ents) => {
@@ -398,7 +414,7 @@ const imgIO = ('IntersectionObserver' in window) ? new IntersectionObserver((ent
     if (!el.__q && el.dataset.src && el.isConnected) { el.__q = 1; imgQueue.push(el); }
   }
   pumpImgs();
-}, { rootMargin: '300px 0px', threshold: 0.01 }) : null;
+}, { rootMargin: '600px 0px', threshold: 0.01 }) : null;
 function enqueueImgs(root) {
   const scope = root && root.querySelectorAll ? root : document;
   scope.querySelectorAll('img[data-src]').forEach(el => {
@@ -429,7 +445,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798567499';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798567629';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -1804,6 +1820,8 @@ function sdkSetup() {
 }
 // أول رسم فورًا: الهيكل والعناوين والبحث يظهروا قبل أي طلب شبكة وقبل انتظار SDK.
 try { state.loading = true; render(); } catch (e) {}
+// البيانات تبدأ فورًا: مفيش انتظار لسكربت تليجرام ولا لأي حاجة تانية.
+try { loadLite(); loadLatest(); } catch (e) {}
 whenSdkReady(function () { sdkSetup(); (async function boot() {
   // رسم فوري من الكاش: مفيش شاشة فاضية ولا سبينر طويل، والتحديث يجي بعده.
   try {
@@ -1827,8 +1845,7 @@ whenSdkReady(function () { sdkSetup(); (async function boot() {
     }
   }).catch(() => {});
   // قائمة الرئيسية تبدأ فورًا بالتوازي مع أي حاجة تانية.
-  loadLite();
-  loadLatest();
+
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
   await new Promise(res => loadView(v => { restored = v; res(); }));
