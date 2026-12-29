@@ -2671,11 +2671,13 @@ async function handleUpdate(env, update, ctx2) {
       // الغلاف الأول: تليجرام بيولّد صورة مصغّرة لأول صفحة من الملف نفسه، فبنحفظ
       // file_id بتاعها كغلاف من غير ما نخزن أي بايت عندنا.
       let coverOk = false;
-      if (stored && newFileId) {
-        try {
-          const th = doc.thumb || (Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
-          if (th && th.file_id) coverOk = await coverTgPut(env, newFileId, th.file_id);
-        } catch (e) { coverOk = false; }
+      let coverThumbId = '';
+      try {
+        const th = doc.thumb || (Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
+        if (th && th.file_id) coverThumbId = String(th.file_id);
+      } catch (e) { coverThumbId = ''; }
+      if (stored && newFileId && coverThumbId) {
+        try { coverOk = await coverTgPut(env, newFileId, coverThumbId); } catch (e) { coverOk = false; }
       }
       // إضافة اللحظة: الصف بيتكتب في الـoverlay عشان يظهر في «أحدث الإضافات»
       // والبحث في نفس اللحظة، من غير ما يستنى تحديث السنابشوت.
@@ -2686,6 +2688,11 @@ async function handleUpdate(env, update, ctx2) {
           // الداتابيز مقفولة؟ الكتاب بياخد id مؤقت في نطاق منفصل، وبيظهر فورًا؛
           // ولما يتسجل الحقيقي، الصف المؤقت بيتشال من الـoverlay بالعنوان.
           ovId = Number(newFileId) || (9000000000 + (nowTs % 100000000));
+          // D1 مقفولة؟ الغلاف بيتحفظ على الـid المؤقت كمان، وإلا الكتاب بيتسجل
+          // بلا غلاف ويفضل 404 لحد ما حد يبعت صورة يدويًا.
+          if (!coverOk && coverThumbId && ovId) {
+            try { coverOk = await coverTgPut(env, Number(ovId), coverThumbId); } catch (e) {}
+          }
           overlayOk = await recentAddPush(env, [
             Number(ovId), title, doc.file_name || title, extractAuthor(title, msg.caption) || '',
             ext0, Number(doc.file_size) || 0, String(row.channel || ''), Number(row.message_id) || 0,
@@ -3361,7 +3368,7 @@ async function handleUpdate(env, update, ctx2) {
       const bid = Number(data.split('_')[1]) || 0;
       const stD = await partsStateGet(env, cb.from.id);
       const ids = (stD && Array.isArray(stD.ids) && stD.ids.length) ? stD.ids : [bid];
-      const kind = data.slice(0, 6);
+      const kind = data.split('_')[0];
       if (kind === 'cvsend') {
         await partsStateSet(env, cb.from.id, Object.assign({}, stD || {}, { stage: 'cover' }));
         await coverPendingSet(env, cb.from.id, ids[0]);
