@@ -4690,11 +4690,14 @@ async function handleApi(env, request, path, ctx2) {
         // files table so the panel shows real per-channel totals and the newest
         // message id instead of 0.
         try {
-          const g = await withTimeout(env.DB.prepare(
-            "SELECT channel, COUNT(*) AS total, MAX(message_id) AS last_msg FROM files WHERE channel != '' GROUP BY channel"
-          ).all(), 4000);
+          const gres = await kvCached(env, 'admin:chan', 21600, async () => {
+            const g0 = await withTimeout(env.DB.prepare(
+              "SELECT channel, COUNT(*) AS total, MAX(message_id) AS last_msg FROM files WHERE channel != '' GROUP BY channel"
+            ).all(), 8000);
+            return (g0 && g0.results) || [];
+          });
           const m = new Map();
-          for (const x of (g.results || [])) m.set(String(x.channel || '').toLowerCase(), x);
+          for (const x of (gres || [])) m.set(String(x.channel || '').toLowerCase(), x);
           for (const c of (p.channels || [])) {
             const k = m.get(String(c.username || '').toLowerCase());
             if (k) { c.file_count = Number(k.total) || 0; c.last_message_id = Number(k.last_msg) || 0; }
@@ -4719,21 +4722,26 @@ async function handleApi(env, request, path, ctx2) {
       const since = Math.floor(now / 1000) - 86400;
       let rows = [];
       try {
-        const r = await withTimeout(env.DB.prepare(
-          `SELECT channel, COUNT(*) AS total, MAX(message_id) AS last_msg,
-                  SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS added_24h
-             FROM files WHERE channel != '' GROUP BY channel`
-        ).bind(since).all(), 6000);
-        rows = r.results || [];
+        const cached = await kvCached(env, 'admin:sync', 1800, async () => {
+          const r = await withTimeout(env.DB.prepare(
+            `SELECT channel, COUNT(*) AS total, MAX(message_id) AS last_msg,
+                    SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS added_24h
+               FROM files WHERE channel != '' GROUP BY channel`
+          ).bind(Math.floor(Date.now() / 1000) - 86400).all(), 8000);
+          return (r && r.results) || [];
+        });
+        rows = cached || [];
       } catch (e) { snapNote(); return dbDown(); }
       let lastSync = 0;
       try { lastSync = Number(settings['sync:last'] || 0) || 0; } catch (e) { lastSync = 0; }
       // Fall back to the newest row in the catalog: it answers "when did a book
       // last actually enter" even before the first marked sync.
+      // MAX(created_at) كان بيقرا الجدول كله؛ أحدث كتاب معروف من ملف الأحدث.
       let lastRow = 0;
       try {
-        const lr = await withTimeout(env.DB.prepare('SELECT MAX(created_at) AS t FROM files').first(), 8000);
-        lastRow = Number(lr && lr.t) || 0;
+        const lj = await snapGet('/latest.json').catch(() => null);
+        const it0 = lj && Array.isArray(lj.items) ? lj.items[0] : null;
+        lastRow = Number(it0 && it0[11]) || 0;
       } catch (e) { lastRow = 0; }
       if (lastRow > lastSync) lastSync = lastRow;
       const out = {
@@ -6060,10 +6068,19 @@ async function handleIngest(env, request) {
   if (request.method === 'GET' && url.pathname === '/ingest/dl-stats') {
     if (!ingestOk(env, request)) return json({ error: 'nope' }, 403);
     try {
-      const a = await env.DB.prepare("SELECT COUNT(*) AS c FROM files").first();
-      const b = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> ''").first();
-      const c2 = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> '' AND size_bytes > 0 AND size_bytes <= 20971520").first();
-      return json({ files: a.c, with_file_id: b.c, streamable: c2.c });
+      // ثلاث عدّادات على الجدول كله = ~١.٨ مليون قراءة في الاستدعاء الواحد.
+      // بتتحسب مرة كل ٧ أيام وبتتخزن، أو فورًا بـ?refresh=1.
+      const force = url.searchParams.get('refresh') === '1';
+      const files0 = await d1FilesCount(env).catch(() => 0);
+      let st = null;
+      if (!force) { try { const raw = await env.AUDIO_KV.get('dl:stats'); if (raw) st = JSON.parse(raw); } catch (e) { st = null; } }
+      if (!st || force || !(Date.now() / 1000 - Number(st.at || 0) < 604800)) {
+        const b = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> ''").first();
+        const c2 = await env.DB.prepare("SELECT COUNT(*) AS c FROM files WHERE file_id IS NOT NULL AND file_id <> '' AND size_bytes > 0 AND size_bytes <= 20971520").first();
+        st = { at: Math.floor(Date.now() / 1000), with_file_id: b.c, streamable: c2.c };
+        try { if (env.AUDIO_KV) await env.AUDIO_KV.put('dl:stats', JSON.stringify(st)); } catch (e) {}
+      }
+      return json({ files: files0, with_file_id: st.with_file_id, streamable: st.streamable, cached_at: st.at });
     } catch (e) { return json({ error: String(e).slice(0, 120) }, 500); }
   }
 
@@ -6324,6 +6341,21 @@ async function liveFilesCount(env) {
 // عدد ملفات الكتالوج: من العدّاد المحفوظ في settings (بدون COUNT(*) على ١٠٥ ألف
 // صف)، وبعدها من السنابشوت. الدالة دي كانت مستخدمة في ٣ مواضع ومش معرّفة خالص،
 // فكانت بترمي ReferenceError وتخلي الـisolate في وضع «الداتابيز واقعة».
+// كاش مشترك في KV للاستعلامات اللي بتقرا الجدول كله (GROUP BY / MAX على files).
+// كل استدعاء ليهم كان بيقرا ~٦٠٤ ألف صف من D1، وده اللي خلى حد القراءة اليومي
+// يخلص قبل نص اليوم ويقفل كل الكتابات.
+async function kvCached(env, key, ttlSec, fn) {
+  try {
+    if (env.AUDIO_KV) {
+      const raw = await env.AUDIO_KV.get(key);
+      if (raw) { const p = JSON.parse(raw); if (p && p.at && (Date.now() / 1000 - Number(p.at)) < ttlSec) return p.v; }
+    }
+  } catch (e) {}
+  let v = null;
+  try { v = await fn(); } catch (e) { return null; }
+  try { if (env.AUDIO_KV && v != null) await env.AUDIO_KV.put(key, JSON.stringify({ at: Math.floor(Date.now() / 1000), v })); } catch (e) {}
+  return v;
+}
 async function d1FilesCount(env) {
   try {
     const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'files_count'").first();
