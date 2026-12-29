@@ -415,6 +415,18 @@ const imgIO = ('IntersectionObserver' in window) ? new IntersectionObserver((ent
   }
   pumpImgs();
 }, { rootMargin: '600px 0px', threshold: 0.01 }) : null;
+// أول ٣ أغلفة فوق الشاشة: تبدأ فورًا وبأولوية عالية، من غير انتظار IntersectionObserver.
+function boostFirstCovers() {
+  try {
+    const imgs = Array.from(document.querySelectorAll('.acover img[data-src]')).slice(0, 3);
+    imgs.forEach(el => {
+      el.setAttribute('fetchpriority', 'high');
+      el.setAttribute('loading', 'eager');
+      if (!el.__q && !el.__io) { el.__q = 1; imgQueue.unshift(el); }
+    });
+    if (imgs.length) pumpImgs();
+  } catch (e) {}
+}
 function enqueueImgs(root) {
   const scope = root && root.querySelectorAll ? root : document;
   scope.querySelectorAll('img[data-src]').forEach(el => {
@@ -445,7 +457,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798567629';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798567753';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -1512,6 +1524,7 @@ function render() {
     </div><div class="hint" style="text-align:center;opacity:.5;margin-top:6px">${APP_VERSION}</div>`;
   }
   app.innerHTML = headerHtml(title, sub) + body + navHtml();
+  boostFirstCovers();
 }
 
 window.doSearch = doSearch;
