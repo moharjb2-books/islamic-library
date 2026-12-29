@@ -2528,8 +2528,11 @@ async function handleUpdate(env, update, ctx2) {
         });
         return;
       }
-      const fwd = msg.forward_from_chat && msg.forward_from_chat.username
-        ? msg.forward_from_chat.username.toLowerCase() : '';
+      // Bot API 7+ بيبعت forward_origin بدل forward_from_chat. من غير ده المصدر
+      // بيطلع فاضي، فالقناة بتبقى "غير معتمدة" والكتاب بيروح للمراجعة.
+      const _fch = (msg.forward_from_chat) || (msg.forward_origin && msg.forward_origin.chat) || null;
+      let fwd = '';
+      if (_fch) fwd = String(_fch.username || '').toLowerCase() || String(_fch.id || '').replace(/^-100/, '');
       // settings2 is declared further down (bot-menu section); read the cached
       // settings here instead, or this line throws and the whole update is
       // swallowed with no reply.
