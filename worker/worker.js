@@ -2614,11 +2614,14 @@ async function handleUpdate(env, update, ctx2) {
       }
       // إضافة اللحظة: الصف بيتكتب في الـoverlay عشان يظهر في «أحدث الإضافات»
       // والبحث في نفس اللحظة، من غير ما يستنى تحديث السنابشوت.
-      if (stored && newFileId) {
+      if (newFileId || stored) {
         try {
           const nowTs = Math.floor(Date.now() / 1000);
+          // الداتابيز مقفولة؟ الكتاب بياخد id مؤقت في نطاق منفصل، وبيظهر فورًا؛
+          // ولما يتسجل الحقيقي، الصف المؤقت بيتشال من الـoverlay بالعنوان.
+          const ovId = Number(newFileId) || (9000000000 + (nowTs % 100000000));
           await recentAddPush(env, [
-            Number(newFileId), title, doc.file_name || title, extractAuthor(title, msg.caption) || '',
+            Number(ovId), title, doc.file_name || title, extractAuthor(title, msg.caption) || '',
             ext0, Number(doc.file_size) || 0, String(row.channel || ''), Number(row.message_id) || 0,
             row.link || '', String(doc.file_id || ''), row.delivery || '', nowTs,
           ]);
@@ -5434,7 +5437,13 @@ async function filesJsonMap() {
   return filesJsonCache.map;
 }
 async function mirroredFileId(id) {
-  try { const m = await filesJsonMap(); return String((m && m[String(id)]) || ''); } catch (e) { return ''; }
+  try { const m = await filesJsonMap(); const v = String((m && m[String(id)]) || ''); if (v) return v; } catch (e) {}
+  // كتاب اتضاف من الأدمن ولسه مش في السنابشوت (أو D1 مقفول): الـoverlay عنده file_id.
+  try {
+    const row = (recentAddMem.rows || []).find(r => Number(r && r[0]) === Number(id));
+    if (row && row[9]) return String(row[9]);
+  } catch (e) {}
+  return '';
 }
 async function coverJsonMap() {
   if (coverJsonCache.map && Date.now() - coverJsonCache.at < 60000) return coverJsonCache.map;
