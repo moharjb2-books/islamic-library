@@ -429,7 +429,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798567299';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798567454';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -1132,7 +1132,7 @@ function resultsHtml() {
       : '<br>جرّب اسمًا أقصر أو جزءًا منه.';
     const extList = extCardsHtml();
     return `<div class="empty"><span class="big">📚</span>لا توجد نتائج مطابقة.` + sugHtml
-      + (extList ? `<div class="list" style="margin-top:10px">${extList}</div>` : '')
+      + (extList ? `<div class="sec-head" style="margin-top:14px"><h2>من مصدر خارجي</h2></div><div class="list">${extList}</div>` : '')
       + extLinksHtml(state.q) + `</div>`;
   }
   // Cards only in search results: no heading above the list.
@@ -1141,7 +1141,12 @@ function resultsHtml() {
   // no section headers, and the "load more" button stays below everything.
   // External sites only on the final page of results (user's rule).
   const extList = (state.q && !state.hasMore) ? extCardsHtml() : '';
-  let h = afPre + head + `<div class="list">${state.items.map(cardHtml).join('')}${extList}</div>`;
+  let h = afPre + head + `<div class="list">${state.items.map(cardHtml).join('')}</div>`;
+  // نتايج المصادر الخارجية قسم لوحده وبعنوان واضح: مش من مكتبتنا ومابتدخلش
+  // في عدّاد المكتبة ولا تختلط بكروت الكتب.
+  if (extList) h += `<div class="sec-head"><h2>من مصدر خارجي</h2>`
+    + `<div class="sub" style="opacity:.6;font-size:13px">مش من مكتبتنا — لينكات من مكتبات تانية</div></div>`
+    + `<div class="list">${extList}</div>`;
   if (state.hasMore) h += `<button class="more-btn" id="moreBtn" onclick="loadMore()">${state.loadingMore ? 'جارٍ التحميل...' : 'عرض المزيد ⬇ (' + (state.items.length) + ' معروضة)'}</button>`;
   return h;
 }
