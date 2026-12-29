@@ -5920,7 +5920,20 @@ async function hideCoverless(env, rows) {
   }
   return out;
 }
+// كاش ذاكرة صغير لوجود الغلاف: /api/latest بيسأل عن كل صف، وكل سؤال
+// كان رحلة KV. ٦٠ ثانية كافية وبتنزل زمن أول طلب بشكل كبير.
+const coverMem = new Map();
+const COVER_MEM_TTL = 60000;
 async function coverTgGet(env, id) {
+  const _k = Number(id);
+  const _c = coverMem.get(_k);
+  if (_c && Date.now() - _c.at < COVER_MEM_TTL) return _c.v;
+  const _v = await coverTgGet0(env, id);
+  if (coverMem.size > 2000) coverMem.clear();
+  coverMem.set(_k, { at: Date.now(), v: _v });
+  return _v;
+}
+async function coverTgGet0(env, id) {
   // المخزن الحي (KV) الأول: أي غلاف جديد يشتغل فورًا من غير ديبلوي.
   // مفتاح واحد لكل كتاب للأحدث، وخريطة شرائح (covers:shard:<n>) للباقي —
   // كتابة الشريحة مرة واحدة بتغطي ١٠ آلاف كتاب، فالحد اليومي مايتاكلش.
