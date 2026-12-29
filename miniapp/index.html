@@ -429,7 +429,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798566754';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798567101';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -1796,16 +1796,17 @@ whenSdkReady(function () { sdkSetup(); (async function boot() {
       render();
     }
   } catch (e) {}
-  // رقم نسخة الحذف: لو اتغير، ارمي الكاش المحلي كله.
-  try {
-    const st = await (await fetch(API + '/api/stats', { cache: 'no-store' })).json();
+  // رقم نسخة الحذف: في الخلفية — مابيحبسش رسم القائمة.
+  fetch(API + '/api/stats', { cache: 'no-store' }).then(r => r.json()).then(st => {
     const cv = String((st && (st.del_version || st.cv)) || '');
     if (cv) {
       const prev = String(localStorage.getItem('home_cv') || '');
       if (prev && prev !== cv) { try { localStorage.removeItem('home_cache'); } catch (e) {} }
       localStorage.setItem('home_cv', cv);
     }
-  } catch (e) {}
+  }).catch(() => {});
+  // قائمة الرئيسية تبدأ فورًا بالتوازي مع أي حاجة تانية.
+  loadLatest();
   // رجّع آخر شاشة كانت مفتوحة (CloudStorage أولًا، وبعده sessionStorage)
   let restored = null;
   await new Promise(res => loadView(v => { restored = v; res(); }));
@@ -1816,18 +1817,21 @@ whenSdkReady(function () { sdkSetup(); (async function boot() {
     if (m1) restored = { tab: 'search', q: '', book: Number(m1[1]) };   // مفيش صفحة كتاب منفصلة
     else if (m2) restored = { tab: 'audio', q: '', audioBook: Number(m2[1]), file: Number(m2[2] || 0) };
   }
-  try {
-    // العدّاد ماينفعش يفضل «٠ ملف» بسبب فشل عابر: بنعيد المحاولة مرة
-    let stats = await api('/api/stats').catch(() => null);
-    if (!stats || stats.error) { await new Promise(r => setTimeout(r, 1200)); stats = await api('/api/stats').catch(() => null); }
-    const me = await api('/api/me').catch(() => null);
-    // رد /api/stats ممكن يرجع {error}: مانستبدلش الحالة القديمة بيه ولا نكسر render
-    state.stats = Object.assign({ files: 0, channels: 0 }, state.stats || {}, (stats && !stats.error) ? stats : {});
-    state.stats.files = Number(state.stats.files) || 0;
-    state.stats.channels = Number(state.stats.channels) || 0;
-    state.me = me || state.me;
-  } catch (e) {}
-  if (state.isAdminView) {
+  // العدّاد والمستخدم في الخلفية: القائمة مابتستناهمش.
+  (async function bgMeta() {
+    try {
+      let stats = await api('/api/stats').catch(() => null);
+      if (!stats || stats.error) { await new Promise(r => setTimeout(r, 1200)); stats = await api('/api/stats').catch(() => null); }
+      const me = await api('/api/me').catch(() => null);
+      state.stats = Object.assign({ files: 0, channels: 0 }, state.stats || {}, (stats && !stats.error) ? stats : {});
+      state.stats.files = Number(state.stats.files) || 0;
+      state.stats.channels = Number(state.stats.channels) || 0;
+      state.me = me || state.me;
+      if (state.isAdminView && state.me && state.me.is_admin) return loadAdmin();
+      render();
+    } catch (e) {}
+  })();
+  if (state.isAdminView && state.me) {
     if (state.me && state.me.is_admin) return loadAdmin();
     state.isAdminView = false;
   }
@@ -1848,7 +1852,6 @@ whenSdkReady(function () { sdkSetup(); (async function boot() {
   } else {
     render();
   }
-  loadLatest();
   api('/api/favs').then(r => { (r.items || []).forEach(f => state.favs[f.id] = true); render(); }).catch(() => {});
 })(); });
 </script>
