@@ -658,8 +658,25 @@ async function snapSearch(q, ext, rawOffset, limit, includeAudio, afterId, env) 
   const words = nq.split(/\s+/).filter(Boolean).slice(0, 8).map(x => x.slice(0, 20)).filter(x => x.length > 1).filter(x => !(x.startsWith('ال') && x.length === 3));
   if (!words.length && !nq) {
     const latest = await snapGet('/latest.json');
-    const rows = (latest.items || []).map(snapRowFile)
+    let rows = (latest.items || []).map(snapRowFile)
       .filter(f => !junkRow(f) && extFilterOk(f.ext, ext, includeAudio));
+    // «أحدث الإضافات» لازم تشوف اللي اتضاف بعد بناء السنابشوت. الكتب الجديدة
+    // بتاخد id أصغر من صفوف 9000018xx، فمقارنة الـid مكانت بتشوفها خالص.
+    if (!scanFrom) {
+      try {
+        const lr = await env.DB.prepare('SELECT id,title,file_name,author,ext,size_bytes,channel,message_id,link,file_id,delivery,created_at FROM files ORDER BY created_at DESC LIMIT 40').all();
+        const live = (lr.results || []).map(f => ({
+          id: f.id, title: f.title, file_name: f.file_name, author: f.author, ext: f.ext,
+          size_bytes: f.size_bytes, channel: f.channel, message_id: f.message_id, link: f.link,
+          file_id: f.file_id, delivery: f.delivery, created_at: f.created_at,
+        })).filter(f => !junkRow(f) && extFilterOk(f.ext, ext, includeAudio));
+        const have = new Set(rows.map(x => titleKey(x.file_name || x.title)));
+        const add = live.filter(x => !have.has(titleKey(x.file_name || x.title)));
+        if (add.length) {
+          rows = add.concat(rows).sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+        }
+      } catch (e) { snapNote(); }
+    }
     return { items: rows.slice(scanFrom, scanFrom + limit), hasMore: scanFrom + limit < rows.length, counts: null };
   }
   if (!words.length) return { items: [], hasMore: false };
