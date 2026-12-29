@@ -638,8 +638,11 @@ async function hiddenTable() {
   return hiddenIds;
 }
 let deadIds = null;
+let deadAt = 0;
 async function deadTable() {
-  if (deadIds) return deadIds;
+  // نتيجة فاضية معناها الملف لسه مش منشور: منخزنهاش للأبد.
+  if (deadIds && (deadIds.length || Date.now() - deadAt < 300000)) return deadIds;
+  deadAt = Date.now();
   try {
     const url = SNAP_BASE + '/dead.bin' + (snapVer ? '?v=' + snapVer : '');
     const r = await fetch(url, { cf: { cacheEverything: true, cacheTtl: 86400 }, signal: AbortSignal.timeout(8000) });
