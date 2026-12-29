@@ -302,7 +302,7 @@ h1, h2, h3, .serif { font-family: 'Thmanyah Serif', serif; }
   flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
   background: var(--panel2); border: 1px solid var(--line); font-size: 26px; }
 .acover .acglyph { opacity: .55; }
-.acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .18s ease; }
+.acover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 1; background: #f2ece1; }
 .acover img.loaded { opacity: 1; }
 .acover.big { width: 112px; height: 150px; font-size: 40px; border-radius: 14px; }
 .acover.bc { width: 76px; height: 102px; border-radius: 8px; cursor: zoom-in; }
@@ -457,7 +457,7 @@ if (tg) {
   try { tg.setBackgroundColor(cssVar('--cream')); } catch (e) {}
 }
 
-const APP_VERSION = 'v1798568135';   // رقم واحد للنسخة، مكتوب في مكان واحد
+const APP_VERSION = 'v1798569491';   // رقم واحد للنسخة، مكتوب في مكان واحد
 // لو سكربت تليجرام ماحملش (شبكة/حجب) التطبيق لازم يشتغل عادي كمتصفح —
 // مش صفحة بيضا. بنستنى ٢ ثانية كحد أقصى وبعدها نكمل من غير SDK.
 function getInitData() {
@@ -692,7 +692,7 @@ function cardHtml(f) {
       </div>
       <div class="actions">${btn}<button class="dl act" onclick="shareBook(${f.id})">${SHARE_ICON}مشاركة</button><button class="dl act${isFav ? ' on' : ''}" onclick="toggleFav(${f.id})">${isFav ? '★' : '☆'}المفضلة</button></div>
     </div>
-    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img data-src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onerror="coverFallback(this)"></div>
+    <div class="acover bc" onclick="openCoverLb(event, ${f.id}, 'book')"><img data-src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" decoding="async" width="88" height="132" data-k="book" data-t="${esc(f.title)}" data-id="${f.id}" onload="this.classList.add('loaded')" onerror="coverFallback(this)"></div>
   </div>`;
 }
 
@@ -1507,7 +1507,7 @@ function renderBookDetail() {
   const chShow = chName && !/^-?\d+$/.test(chName) ? ('@' + chName) : '';
   const meta = [kind, f.size, chShow].filter(Boolean);
   const body = `<div class="detail">
-    <div class="detail-cover"><img src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" decoding="async" width="160" height="240" onerror="coverFallback(this)"></div>
+    <div class="detail-cover"><img src="${API + '/cover/book/' + f.id + '?v=' + APP_VERSION}" alt="" loading="eager" decoding="async" width="160" height="240" onload="this.classList.add('loaded')" onerror="coverFallback(this)"></div>
     <h2>${esc(displayTitle(f))}</h2>
     ${author ? `<div class="author">${esc(author)}</div>` : ''}
     <div class="tags">${meta.map(x => `<span class="tag" dir="ltr">${esc(x)}</span>`).join('')}</div>
