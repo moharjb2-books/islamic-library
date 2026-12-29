@@ -5341,7 +5341,7 @@ async function coverGet(env, id) {
     return new Response(buf, {
       headers: {
         'content-type': r.headers.get('x-kind') === 'photo' ? 'image/jpeg' : 'image/jpeg',
-        'cache-control': 'public, max-age=604800, immutable',
+        'cache-control': COVER_CACHE,
         'x-robots-tag': 'noindex',
       },
     });
@@ -5387,6 +5387,7 @@ async function coverJsonMap() {
   return coverJsonCache.map;
 }
 // عدّادات داخلية على مستوى الـisolate: أدق من تحليلات Cloudflare ومش محتاجة صلاحيات.
+const COVER_CACHE = 'public, max-age=60, s-maxage=86400, stale-while-revalidate=300';
 const METRICS = { kv_reads: 0, kv_writes: 0, d1_reads: 0, d1_writes: 0, do_ops: 0, covers: 0, since: Date.now() };
 // سقف كتابة KV = ٥٠٠/يوم (الحد الحقيقي ١٠٠٠). فوقه بنشتغل من Pages بدل KV.
 const KV_WRITE_CAP = 500;
@@ -6287,7 +6288,7 @@ async function coverServe(env, ctx, bid) {
       const xbCover = extraBook(bid);
       if (!b && xbCover && EXTRA_COVER) {
         const bin = Uint8Array.from(atob(EXTRA_COVER), ch => ch.charCodeAt(0));
-        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': COVER_CACHE, 'x-robots-tag': 'noindex' } });
       }
       if (!b) {
         // A catalog file (not an audiobook): serve a real cover of its own,
@@ -6315,17 +6316,17 @@ async function coverServe(env, ctx, bid) {
       // from the source post, so no Bot API file_id and no D1 row is needed.
       if (extraBook(bid) && EXTRA_COVER) {
         const bin = Uint8Array.from(atob(EXTRA_COVER), ch => ch.charCodeAt(0));
-        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': COVER_CACHE, 'x-robots-tag': 'noindex' } });
       }
       const autoCover = COVERS_AUTO[String(bid)];
       if (autoCover) {
         const bin = Uint8Array.from(atob(autoCover), ch => ch.charCodeAt(0));
-        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': COVER_CACHE, 'x-robots-tag': 'noindex' } });
       }
       const bundledCover = COVERS_EXTRA[String(bid)];
       if (bundledCover) {
         const bin = Uint8Array.from(atob(bundledCover), ch => ch.charCodeAt(0));
-        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-robots-tag': 'noindex' } });
+        return new Response(bin, { headers: { 'content-type': 'image/jpeg', 'cache-control': COVER_CACHE, 'x-robots-tag': 'noindex' } });
       }
       let coverChunk = (b.cover_chunk !== undefined && b.cover_chunk !== null) ? b.cover_chunk : null;
       if (coverChunk === null) {
@@ -6342,7 +6343,7 @@ async function coverServe(env, ctx, bid) {
           const res = new Response(bin, {
             headers: {
               'content-type': 'image/jpeg',
-              'cache-control': 'public, max-age=604800, immutable',
+              'cache-control': COVER_CACHE,
               'x-robots-tag': 'noindex',
             },
           });
@@ -6364,7 +6365,7 @@ async function coverServe(env, ctx, bid) {
       const res = new Response(up.body, {
         headers: {
           'content-type': upType.startsWith('image/') ? upType : 'image/jpeg',
-          'cache-control': 'public, max-age=604800, immutable',
+          'cache-control': COVER_CACHE,
           'x-robots-tag': 'noindex',
         },
       });
