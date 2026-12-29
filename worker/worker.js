@@ -6437,6 +6437,12 @@ async function audioCount(env) {
 // into the audiobooks storage channel (a server-side copy, so size does not
 // matter), and the catalog row keeps the source caption verbatim as its
 // description and the audio's own thumbnail as its cover.
+function getattrThumbs(doc) {
+  try {
+    const t = doc && doc.thumb ? doc.thumb : (doc && Array.isArray(doc.thumbs) && doc.thumbs.length ? doc.thumbs[doc.thumbs.length - 1] : null);
+    return (t && t.file_id) ? String(t.file_id) : '';
+  } catch (e) { return ''; }
+}
 // استقبال جزء واحد من كتاب متعدد الأجزاء: نفس مسار الإضافة العادي، بس بعنوان
 // فيه رقم الجزء، وكل الأجزاء بتتجمع في نفس الحالة لحد ما العدد يكتمل.
 // تغيير عنوان كتاب اتسجل دلوقتي: الـoverlay هو السجل الحي، وD1 محاولة بعده.
@@ -6507,6 +6513,12 @@ async function ingestPart(env, chatId, msg, st, from) {
   try { const ins = await upsertFile(env, row); newId = Number(ins && ins.meta && ins.meta.last_row_id) || 0; } catch (e) { newId = 0; }
   const nowTs = Math.floor(Date.now() / 1000);
   const ovId = newId || (9000000000 + (nowTs % 100000000));
+  // غلاف تلقائي لكل جزء: معاينة أول صفحة اللي تليجرام بيعملها. من غير كده كان
+  // الكتاب بيتسجل بلا غلاف ويفضل 404 لحد ما حد يبعت صورة.
+  try {
+    const ths = getattrThumbs(doc);
+    if (ths) await coverTgPut(env, ovId, ths);
+  } catch (e) {}
   try {
     await recentAddPush(env, [ovId, title, row.file_name, '', ext0, row.size_bytes, row.channel, row.message_id, '', row.file_id, row.delivery, nowTs]);
   } catch (e) {}
