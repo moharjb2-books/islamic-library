@@ -2614,13 +2614,14 @@ async function handleUpdate(env, update, ctx2) {
       }
       // إضافة اللحظة: الصف بيتكتب في الـoverlay عشان يظهر في «أحدث الإضافات»
       // والبحث في نفس اللحظة، من غير ما يستنى تحديث السنابشوت.
+      let ovId = 0, overlayOk = false;
       {
         try {
           const nowTs = Math.floor(Date.now() / 1000);
           // الداتابيز مقفولة؟ الكتاب بياخد id مؤقت في نطاق منفصل، وبيظهر فورًا؛
           // ولما يتسجل الحقيقي، الصف المؤقت بيتشال من الـoverlay بالعنوان.
-          const ovId = Number(newFileId) || (9000000000 + (nowTs % 100000000));
-          await recentAddPush(env, [
+          ovId = Number(newFileId) || (9000000000 + (nowTs % 100000000));
+          overlayOk = await recentAddPush(env, [
             Number(ovId), title, doc.file_name || title, extractAuthor(title, msg.caption) || '',
             ext0, Number(doc.file_size) || 0, String(row.channel || ''), Number(row.message_id) || 0,
             row.link || '', String(doc.file_id || ''), row.delivery || '', nowTs,
@@ -2629,7 +2630,7 @@ async function handleUpdate(env, update, ctx2) {
       }
       await tg(env, 'sendMessage', {
         chat_id: chatId,
-        text: stored
+        text: (stored || overlayOk)
           ? `✅ تمت إضافة «${bt}» وعرضها في المكتبة\n📎 ${extOf(doc.file_name || '').toUpperCase()} · ${fmtSize(doc.file_size)}\n` +
             (coverOk
               ? '🖼 الغلاف اتاخد من أول صفحة الملف. لو عايز تغيّره ابعت صورة الغلاف دلوقتي.'
@@ -2639,8 +2640,8 @@ async function handleUpdate(env, update, ctx2) {
             : `❌ استلمت «${bt}» بس مقدرتش أسجله (الداتابيز مشغولة). ابعته تاني بعد شوية.` + await totalLine()),
       });
       // مفيش غلاف؟ البوت يستقبل الصورة الجاية كغلاف للكتاب على طول، من غير أي زرار.
-      if (stored && newFileId && !coverOk) {
-        try { await setSetting(env, 'cvp_' + from.id, JSON.stringify({ id: newFileId, at: Date.now() })); } catch (e) {}
+      if (!coverOk && ovId) {
+        try { await setSetting(env, 'cvp_' + from.id, JSON.stringify({ id: ovId, at: Date.now() })); } catch (e) {}
       }
       // فيه غلاف بالفعل؟ نسيب له اختيار التغيير بزرار واحد.
       if (stored && newFileId && coverOk) {
