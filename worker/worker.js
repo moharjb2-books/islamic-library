@@ -2694,7 +2694,7 @@ async function handleUpdate(env, update, ctx2) {
             try { coverOk = await coverTgPut(env, Number(ovId), coverThumbId); } catch (e) {}
           }
           overlayOk = await recentAddPush(env, [
-            Number(ovId), title, doc.file_name || title, extractAuthor(title, msg.caption) || '',
+            Number(ovId), bt, doc.file_name || bt, extractAuthor(bt, msg.caption) || '',
             ext0, Number(doc.file_size) || 0, String(row.channel || ''), Number(row.message_id) || 0,
             row.link || '', String(doc.file_id || ''), row.delivery || '', nowTs,
           ]);
@@ -6489,6 +6489,8 @@ async function partsAfterTitle(env, chatId, uid, st, bid) {
   const ids = Array.isArray(st0.ids) ? st0.ids : [bid];
   const base = String(st0.base || '');
   if (count > 1) {
+    // الجزء الأول لازم ياخد رقمه زي باقي الأجزاء، وإلا بيبقى بلا «— الجزء ١».
+    try { await renameBookTitle(env, Number(ids[0]), base + ' — الجزء 1'); } catch (e) {}
     await partsStateSet(env, uid, Object.assign({}, st0, { stage: 'collect', ids, base, need: count - 1, n: 1, count }));
     await tg(env, 'sendMessage', { chat_id: chatId, text: '📥 ابعت ملفات باقي الأجزاء، ملف ورا ملف. هسمّي كل واحد «' + base + ' — الجزء ن».' });
     return;
